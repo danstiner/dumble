@@ -15,6 +15,7 @@ import me.danielstiner.dumble.mumble.voice.TransmitMode
 import me.danielstiner.dumble.mumble.voice.VoiceSender
 import me.danielstiner.dumble.mumble.voice.latency.ArrivedPacket
 import me.danielstiner.dumble.mumble.voice.latency.CapturedPacket
+import me.danielstiner.dumble.mumble.voice.latency.CheckEffects
 import me.danielstiner.dumble.mumble.voice.latency.LatencySession
 import me.danielstiner.dumble.mumble.voice.latency.RecordingPlayout
 import kotlin.coroutines.CoroutineContext
@@ -34,6 +35,9 @@ internal interface HostedLatencySession : LatencySession {
     val state: SessionState
     /** True from the microphone's open until its first close, which ends the check. */
     val captureOpen: StateFlow<Boolean>
+    /** Set once, when the microphone opens; null before that and when turning the effects off
+     *  threw. Kept after the close, which restores them. */
+    val effects: CheckEffects?
     fun requestCapture()
     fun requestAudioRoute(routeId: String)
     /** Ends and closes the session; a second call does nothing. */
@@ -48,6 +52,7 @@ internal interface HostedLatencySession : LatencySession {
 internal class LatencySessions(
     private val parts: SessionParts,
     private val appStatus: StateFlow<SessionStatus>,
+    private val captureEffects: () -> CheckEffects,
     private val clock: TimeSource.WithComparableMarks = TimeSource.Monotonic,
     context: CoroutineContext = Dispatchers.Default,
     blocking: CoroutineDispatcher = Dispatchers.IO,
@@ -69,6 +74,7 @@ internal class LatencySessions(
         last?.end()
         val publisher = Publisher(SessionState(), Any())
         val captureOpen = MutableStateFlow(false)
+        val effects = MutableStateFlow<CheckEffects?>(null)
         lateinit var hosted: Hosted
         val session = Session(
             ++lastId, publisher, endpoint, username, null,
@@ -76,7 +82,9 @@ internal class LatencySessions(
                 pinStore = pins,
                 newPlayout = { parts.newPlayout()?.let { RecordingPlayout(it, clock, arrived) } },
                 newCapture = {
-                    parts.newCapture()?.let { Watched(it, captureOpen) { hosted.end() } }
+                    parts.newCapture()?.let {
+                        Watched(it, captureOpen, effects, captureEffects) { hosted.end() }
+                    }
                 },
             ),
             MutableStateFlow(0), parentScope = scope, blockingScope = blockingScope,
@@ -84,7 +92,7 @@ internal class LatencySessions(
         )
         synchronized(publisher.lock) { session.startCall() }
         session.start()
-        hosted = Hosted(session, publisher, captureOpen)
+        hosted = Hosted(session, publisher, captureOpen, effects)
         last = hosted
         return hosted
     }
@@ -93,12 +101,14 @@ internal class LatencySessions(
         private val session: Session,
         private val publisher: Publisher,
         override val captureOpen: StateFlow<Boolean>,
+        private val effectsOpened: StateFlow<CheckEffects?>,
     ) : HostedLatencySession {
         /** The connection the first inject went to; a reconnect makes a new one. */
         private var injectsTo: Connection? = null
 
         override val clock get() = this@LatencySessions.clock
         override val state get() = publisher.state
+        override val effects get() = effectsOpened.value
 
         override fun requestCapture() = parts.captures.acquire(session.capture)
 
@@ -147,21 +157,47 @@ internal class LatencySessions(
     /**
      * Open from construction until the first close, which the lifecycle makes on every path and
      * which ends the check: a session that is no longer live cannot reopen the microphone, so a
-     * late press cannot take it back from a user who preempted it. [closed] runs before the
-     * handle's own close, so a handle whose close throws has still ended the check.
+     * late press cannot take it back from a user who preempted it. The effects go off once the
+     * stream is open and come back on that first close, not on the pump's later exit: a stream
+     * the user opens while the check's effect handles are still held would come up with the
+     * effects off. The restore and [closed] both run before the handle's own close, so a handle
+     * whose close throws has still ended the check.
      */
     private class Watched(
         private val handle: VoiceSender.CaptureHandle,
         private val open: MutableStateFlow<Boolean>,
+        private val effects: MutableStateFlow<CheckEffects?>,
+        captureEffects: () -> CheckEffects,
         private val closed: () -> Unit,
     ) : VoiceSender.CaptureHandle by handle {
-        init { open.value = true }
+        /** The lifecycle may stop a handle and later destroy it; both run on its one consumer. */
+        private var done = false
+
+        init {
+            effects.value = try {
+                captureEffects()
+            } catch (t: Throwable) {
+                Log.e(TAG, "capture effects failed to turn off", t)
+                null
+            }
+            open.value = true
+        }
 
         override fun stop() { close(); handle.stop() }
 
         override fun destroy() { close(); handle.destroy() }
 
-        private fun close() { open.value = false; closed() }
+        private fun close() {
+            if (done) return
+            done = true
+            open.value = false
+            try {
+                effects.value?.restore()
+            } catch (t: Throwable) {
+                Log.e(TAG, "capture effects failed to restore", t)
+            }
+            closed()
+        }
     }
 
     private companion object {

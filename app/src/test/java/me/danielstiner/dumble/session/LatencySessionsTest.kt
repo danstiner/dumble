@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runCurrent
 import me.danielstiner.dumble.hangGuard
 import me.danielstiner.dumble.mumble.connection.FakeControlTransport
@@ -25,9 +26,11 @@ import me.danielstiner.dumble.mumble.voice.TransmitMode
 import me.danielstiner.dumble.mumble.voice.VoiceSender
 import me.danielstiner.dumble.mumble.voice.latency.ArrivedPacket
 import me.danielstiner.dumble.mumble.voice.latency.CapturedPacket
+import me.danielstiner.dumble.mumble.voice.latency.CheckEffects
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -76,10 +79,21 @@ class LatencySessionsTest {
         return Setup(parts, transports, expectedPins, call)
     }
 
+    private class FakeEffects : CheckEffects {
+        var restores = 0
+        override val names = listOf("fake")
+        override fun allOff() = restores == 0
+        override fun restore() = true.also { restores++ }
+    }
+
     private fun Rig.checks(
         setup: Setup,
-        appStatus: SessionStatus = SessionStatus.Idle,
-    ) = LatencySessions(setup.parts, MutableStateFlow(appStatus), clock, dispatcher, dispatcher)
+        appStatus: StateFlow<SessionStatus> = MutableStateFlow(SessionStatus.Idle),
+        effects: () -> CheckEffects = { FakeEffects() },
+    ) = LatencySessions(setup.parts, appStatus, effects, clock, dispatcher, dispatcher)
+
+    private fun Rig.checks(setup: Setup, appStatus: SessionStatus) =
+        checks(setup, MutableStateFlow(appStatus))
 
     /** Feeds the nth transport its ServerSync once its handshake has started, then settles. */
     private fun Rig.handshake(setup: Setup, index: Int = 0): FakeControlTransport =
@@ -191,7 +205,7 @@ class LatencySessionsTest {
     @Test fun aUsersConnectDuringACheckKeepsTheUsersCall() = deterministic {
         val setup = setup(pins = InMemoryPinStore())
         val app = own(AppStateImpl(setup.parts, dispatcher, dispatcher))
-        val checks = LatencySessions(setup.parts, app.status, clock, dispatcher, dispatcher)
+        val checks = checks(setup, app.status)
         val check = connectCheck(checks)
         settle()
         app.connect(endpoint, "user", null)
@@ -202,6 +216,106 @@ class LatencySessionsTest {
 
         assertTrue(setup.call.hasLiveCall)
         assertEquals(0, setup.call.ends)
+    }
+
+    @Test fun effectsAreOffWhileCaptureIsOpen() = deterministic {
+        val effects = FakeEffects()
+        val setup = setup(newCapture = { FakeCaptureHandle(blocking = false) })
+        val check = connectCheck(checks(setup, effects = { effects }))
+        handshake(setup)
+        assertNull(check.effects)
+
+        check.requestCapture()
+        settle()
+
+        assertSame(effects, check.effects)
+        assertEquals(0, effects.restores)
+        check.end()
+    }
+
+    /** A check with its microphone open, then [close]d: the effects must be restored once. */
+    private fun Rig.assertRestoredOnce(
+        how: String, close: (HostedLatencySession, FakeCaptureHandle) -> Unit,
+    ) {
+        val effects = FakeEffects()
+        val handle = FakeCaptureHandle(blocking = false)
+        val setup = setup(newCapture = { handle })
+        val check = connectCheck(checks(setup, effects = { effects }))
+        handshake(setup)
+        check.requestCapture()
+        settle()
+        close(check, handle)
+        settle()
+        assertEquals(how, 1, effects.restores)
+        assertSame(effects, check.effects)
+        check.end()
+    }
+
+    @Test fun effectsAreRestoredOnEveryClose() = deterministic {
+        assertRestoredOnce("the check ends") { check, _ -> check.end() }
+        assertRestoredOnce("the pump exits") { _, handle ->
+            handle.script(FakeCaptureHandle.Step.Unavailable)
+        }
+
+        val effects = FakeEffects()
+        val setup = setup(
+            pins = InMemoryPinStore(), newCapture = { FakeCaptureHandle(blocking = false) },
+        )
+        val app = own(AppStateImpl(setup.parts, dispatcher, dispatcher))
+        val check = connectCheck(checks(setup, app.status, { effects }))
+        handshake(setup)
+        check.requestCapture()
+        settle()
+        app.connect(endpoint, "user", null)
+        handshake(setup, 1)
+        app.requestCapture()
+        scope.runCurrent()   // the check's stream is stopped; its pump has not exited yet
+        assertEquals("the app takes the microphone", 1, effects.restores)
+        settle()
+        assertEquals("the check's pump exits", 1, effects.restores)
+
+        val blocked = FakeEffects()
+        lateinit var late: HostedLatencySession
+        val lateSetup = setup(newCapture = { late.end(); FakeCaptureHandle(blocking = false) })
+        late = connectCheck(checks(lateSetup, effects = { blocked }))
+        handshake(lateSetup)
+        late.requestCapture()
+        settle()
+        assertEquals("the session ends during the open", 1, blocked.restores)
+    }
+
+    @Test fun aThrowRestoringEffectsStillEndsTheCheckAndClosesTheMicrophone() = deterministic {
+        val effects = object : CheckEffects {
+            override val names = listOf("fake")
+            override fun allOff() = true
+            override fun restore(): Boolean = error("refused")
+        }
+        val handle = FakeCaptureHandle(blocking = false)
+        val setup = setup(newCapture = { handle })
+        val check = connectCheck(checks(setup, effects = { effects }))
+        handshake(setup)
+        check.requestCapture()
+        settle()
+
+        check.end()
+        settle()
+
+        assertTrue(handle.stopped)
+        assertTrue(handle.destroyed)
+        assertEquals(SessionStatus.Idle, check.state.status.value)
+    }
+
+    @Test fun aThrowTurningEffectsOffLeavesCaptureOpen() = deterministic {
+        val setup = setup(newCapture = { FakeCaptureHandle(blocking = false) })
+        val check = connectCheck(checks(setup, effects = { error("no effects") }))
+        handshake(setup)
+
+        check.requestCapture()
+        settle()
+
+        assertTrue(check.captureOpen.value)
+        assertNull(check.effects)
+        check.end()
     }
 
     private fun voiceSentBy(transport: FakeControlTransport) =
@@ -287,7 +401,7 @@ class LatencySessionsTest {
             newCapture = { FakeCaptureHandle(blocking = false).also { handles += it } },
         )
         val app = own(AppStateImpl(setup.parts, dispatcher, dispatcher))
-        val checks = LatencySessions(setup.parts, app.status, clock, dispatcher, dispatcher)
+        val checks = checks(setup, app.status)
         val check = connectCheck(checks)
         handshake(setup)
         check.requestCapture()

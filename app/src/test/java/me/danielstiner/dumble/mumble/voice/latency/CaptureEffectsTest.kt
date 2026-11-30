@@ -67,6 +67,14 @@ class CaptureEffectsTest {
         assertTrue(ReflectionHelpers.getField(shadowOf(canceller), "isEnabled"))
     }
 
+    @Test fun allOffIsFalseOnceRestored() {
+        val canceller = enabledCanceller()
+        val effects = CaptureEffects.hold(listOf(CaptureEffects.ECHO_CANCELLER to canceller))
+        assertTrue(effects.allOff())
+        effects.restore()
+        assertFalse(effects.allOff())
+    }
+
     @Test fun anEffectThatRefusesIsNeitherOffNorRestored() {
         val canceller = enabledCanceller()
         shadowOf(canceller).setErrorCode(AudioEffect.ERROR_INVALID_OPERATION)

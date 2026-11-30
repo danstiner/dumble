@@ -15,10 +15,15 @@ import me.danielstiner.dumble.mumble.net.MumbleUdpTransport
 import me.danielstiner.dumble.mumble.net.PinStore
 import me.danielstiner.dumble.mumble.protocol.ConnectionStateMachine
 import me.danielstiner.dumble.mumble.voice.AndroidVoiceCall
+import me.danielstiner.dumble.mumble.voice.CaptureSessionId
 import me.danielstiner.dumble.mumble.voice.VoiceSender
+import me.danielstiner.dumble.mumble.voice.latency.CaptureEffects
 import me.danielstiner.dumble.mumble.voice.openNativeCapture
 import me.danielstiner.dumble.mumble.voice.openNativePlayout
+import me.danielstiner.dumble.session.AppState
 import me.danielstiner.dumble.session.CaptureLifecycle
+import me.danielstiner.dumble.session.LatencyHost
+import me.danielstiner.dumble.session.LatencySessions
 import me.danielstiner.dumble.session.SessionParts
 import me.danielstiner.dumble.time.BootTimeSource
 import javax.inject.Singleton
@@ -48,5 +53,15 @@ internal object SessionModule {
         pingIntervalMs = ConnectionStateMachine.PING_INTERVAL_MS,
         sleep = { delay(it) },
         networkWatch = AndroidNetworkWatch(context),
+    )
+
+    @Provides
+    @Singleton
+    fun latencyHost(
+        parts: SessionParts,
+        appState: AppState,
+        @ApplicationContext context: Context,
+    ): LatencyHost = LatencySessions(
+        parts, appState.status, { CaptureEffects.disable(CaptureSessionId.get(context)) },
     )
 }
