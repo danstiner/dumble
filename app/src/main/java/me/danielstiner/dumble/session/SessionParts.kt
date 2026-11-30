@@ -16,7 +16,7 @@ import kotlin.time.TimeSource
  * What a session is built from, in one value so a second owner can build a session from the same
  * wiring.
  */
-internal class SessionParts(
+internal data class SessionParts(
     val pinStore: PinStore,
     val newTransport: (expectedPin: String?) -> MumbleControlTransport,
     val newUdp: (CryptState, MumbleUdpTransport.Listener) -> UdpTransport,
