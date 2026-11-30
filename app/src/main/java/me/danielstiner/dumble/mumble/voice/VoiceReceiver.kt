@@ -50,11 +50,23 @@ class VoiceReceiver(
     // Seam: where the poll runs; a session passes the app state's.
     context: CoroutineContext = Dispatchers.Default,
 ) {
+    /** What [PlayoutHandle.offer] answers. [code] is one of [NativePlayout]'s `OFFER_*` codes.
+     *  [aheadSamples] is what the engine held for the sender before an accepted packet, queued or
+     *  decoded and not yet played: the wait ahead of it. Zero unless accepted. */
+    @JvmInline
+    value class Offered(private val packed: Long) {
+        constructor(code: Int, aheadSamples: Int) :
+            this(code.toLong() shl 32 or (aheadSamples.toLong() and 0xFFFFFFFFL))
+
+        val code: Int get() = (packed shr 32).toInt()
+        val aheadSamples: Int get() = packed.toInt()
+    }
+
     /** Seam so JVM tests can drive the receiver without loading native code. */
     interface PlayoutHandle {
-        /** Reader thread. One of [NativePlayout]'s `OFFER_*` codes. [frameNumber] is the sender's
-         *  own frame counter, which the engine measures arrival jitter against. */
-        fun offer(session: Int, opusData: ByteArray, frameNumber: Long, terminator: Boolean): Int
+        /** Reader thread. [frameNumber] is the sender's own frame counter, which the engine
+         *  measures arrival jitter against. */
+        fun offer(session: Int, opusData: ByteArray, frameNumber: Long, terminator: Boolean): Offered
 
         /** Poll only. Returns the live speaker count and fills the four arrays for it;
          *  `audible[i]` is 1 when `sessions[i]` produced in the last fill. Negative when the
@@ -204,7 +216,7 @@ class VoiceReceiver(
             // trigger, only refusals a misbehaving server can. Whatever it refused is already
             // dropped by the time this returns, and the counts live in PlayoutStats.
             val code = live.offer(session, audio.opusData.toByteArray(), audio.frameNumber,
-                                  audio.isTerminator)
+                                  audio.isTerminator).code
             val refusal = when (code) {
                 NativePlayout.OFFER_SPEAKER_CAP -> "speaker cap reached; ignoring further sessions"
                 NativePlayout.OFFER_PACKET_TOO_LARGE -> "dropping oversized opus payload"
