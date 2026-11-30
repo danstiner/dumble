@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runCurrent
 import me.danielstiner.dumble.hangGuard
 import me.danielstiner.dumble.mumble.connection.FakeControlTransport
 import me.danielstiner.dumble.mumble.net.InMemoryPinStore
@@ -17,9 +18,13 @@ import me.danielstiner.dumble.mumble.proto.MumbleUdpProtos
 import me.danielstiner.dumble.mumble.protocol.ConnectionStateMachine
 import me.danielstiner.dumble.mumble.protocol.TcpFrame
 import me.danielstiner.dumble.mumble.protocol.TcpMessageType
+import me.danielstiner.dumble.mumble.voice.FakeCaptureHandle
 import me.danielstiner.dumble.mumble.voice.FakePlayoutHandle
 import me.danielstiner.dumble.mumble.voice.FakeVoiceCall
+import me.danielstiner.dumble.mumble.voice.TransmitMode
+import me.danielstiner.dumble.mumble.voice.VoiceSender
 import me.danielstiner.dumble.mumble.voice.latency.ArrivedPacket
+import me.danielstiner.dumble.mumble.voice.latency.CapturedPacket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -27,7 +32,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration
 import kotlin.time.ExperimentalTime
 
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTime::class)
@@ -52,6 +59,7 @@ class LatencySessionsTest {
 
     private fun Rig.setup(
         pins: PinStore = untouchedPins,
+        newCapture: () -> VoiceSender.CaptureHandle? = { null },
         connect: suspend () -> Unit = {},
     ): Setup {
         val transports = CopyOnWriteArrayList<FakeControlTransport>()
@@ -61,7 +69,7 @@ class LatencySessionsTest {
             pins,
             { pin -> expectedPins += pin; FakeControlTransport { _, _ -> connect() }.also { transports += it } },
             { crypt, listener -> MumbleUdpTransport(crypt, listener, clock) },
-            { FakePlayoutHandle() }, { null }, call,
+            { FakePlayoutHandle() }, newCapture, call,
             CaptureLifecycle(startPump, clock, CaptureLifecycle.STUCK_PUMP_MILLIS, dispatcher, dispatcher),
             clock, ConnectionStateMachine.PING_INTERVAL_MS, { delay(it) }, NoNetworkWatch,
         )
@@ -92,20 +100,20 @@ class LatencySessionsTest {
 
     private fun Rig.connectCheck(
         checks: LatencySessions, pins: PinStore = InMemoryPinStore(),
-        arrived: (ArrivedPacket) -> Unit = {},
-    ) = checks.connect(endpoint, "user", pins, arrived)!!
+        captured: (CapturedPacket) -> Unit = {}, arrived: (ArrivedPacket) -> Unit = {},
+    ) = checks.connect(endpoint, "user", pins, captured, arrived)!!
 
     @Test fun aCheckIsRefusedUnlessTheAppIsIdleOrInError() = deterministic {
         val setup = setup()
         for (status in listOf(SessionStatus.Connecting, SessionStatus.AwaitingTrust("aa"))) {
-            assertNull(checks(setup, status).connect(endpoint, "user", InMemoryPinStore()) {})
+            assertNull(checks(setup, status).connect(endpoint, "user", InMemoryPinStore(), {}) {})
         }
         settle()
         assertTrue(setup.transports.isEmpty())
         assertTrue(setup.call.starts.isEmpty())
 
         val error = checks(setup, SessionStatus.Error(ErrorKind.TIMEOUT, "late"))
-        val check = error.connect(endpoint, "user", InMemoryPinStore()) {}
+        val check = error.connect(endpoint, "user", InMemoryPinStore(), {}) {}
         assertNotNull(check)
         settle()
         assertEquals(1, setup.call.starts.size)
@@ -194,5 +202,134 @@ class LatencySessionsTest {
 
         assertTrue(setup.call.hasLiveCall)
         assertEquals(0, setup.call.ends)
+    }
+
+    private fun voiceSentBy(transport: FakeControlTransport) =
+        transport.sentRaw.filter { it.first == TcpMessageType.UDPTunnel }.map {
+            MumbleUdpProtos.Audio.parser().parseFrom(it.second, 1, it.second.size - 1)
+        }
+
+    @Test fun capturedPacketsReachOnlyTheCheckStampedOnItsClock() = deterministic {
+        val handle = FakeCaptureHandle(blocking = false)
+        val setup = setup(newCapture = { handle })
+        val captured = CopyOnWriteArrayList<CapturedPacket>()
+        val check = connectCheck(checks(setup), captured = { captured += it })
+        val transport = handshake(setup)
+        assertFalse(check.captureOpen.value)
+
+        check.requestCapture()
+        settle()
+        assertTrue(check.captureOpen.value)
+        handle.script(
+            FakeCaptureHandle.Step.Frame(byteArrayOf(1, 2, 3), frameNumber = 7, terminator = false),
+        )
+        settle()
+
+        assertEquals(listOf(7L), captured.map { it.frameNumber })
+        assertEquals(listOf<Byte>(1, 2, 3), captured.single().opusData.toList())
+        assertEquals(Duration.ZERO, clock.markNow() - captured.single().at)
+        assertTrue(voiceSentBy(transport).isEmpty())
+        check.end()
+    }
+
+    @Test fun theCheckAloneDrivesThePushToTalkGate() = deterministic {
+        val handle = FakeCaptureHandle(blocking = false)
+        val setup = setup(newCapture = { handle })
+        val check = connectCheck(checks(setup))
+        handshake(setup)
+
+        check.requestCapture()
+        settle()
+        assertEquals(TransmitMode.PushToTalk, handle.transmitMode)
+        assertFalse(handle.gateOpen)
+
+        check.setGateOpen(true)
+        assertTrue(handle.gateOpen)
+        check.setGateOpen(false)
+        assertFalse(handle.gateOpen)
+        check.end()
+    }
+
+    @Test fun anInjectedPacketGoesToTheLoopbackTarget() = deterministic {
+        val setup = setup()
+        val check = connectCheck(checks(setup))
+        val transport = handshake(setup)
+
+        assertTrue(check.inject(5, byteArrayOf(9), terminator = true))
+
+        val audio = voiceSentBy(transport).single()
+        assertEquals(VoiceSender.SERVER_LOOPBACK_TARGET, audio.target)
+        assertEquals(5L, audio.frameNumber)
+        assertTrue(audio.isTerminator)
+        assertEquals(listOf<Byte>(9), audio.opusData.toByteArray().toList())
+        check.end()
+    }
+
+    @Test fun injectIsRefusedOnAReplacementConnection() = deterministic {
+        val setup = setup()
+        val check = connectCheck(checks(setup))
+        handshake(setup)
+        assertTrue(check.inject(1, byteArrayOf(1), terminator = false))
+
+        setup.transports[0].listener!!.onClosed(IOException("reset"))
+        settle()
+        val replacement = handshake(setup, 1)
+
+        assertFalse(check.inject(2, byteArrayOf(1), terminator = false))
+        assertTrue(voiceSentBy(replacement).isEmpty())
+        check.end()
+    }
+
+    @Test fun aUsersMicrophoneClosesTheChecksForGood() = deterministic {
+        val handles = CopyOnWriteArrayList<FakeCaptureHandle>()
+        val setup = setup(
+            pins = InMemoryPinStore(),
+            newCapture = { FakeCaptureHandle(blocking = false).also { handles += it } },
+        )
+        val app = own(AppStateImpl(setup.parts, dispatcher, dispatcher))
+        val checks = LatencySessions(setup.parts, app.status, clock, dispatcher, dispatcher)
+        val check = connectCheck(checks)
+        handshake(setup)
+        check.requestCapture()
+        settle()
+        assertTrue(check.captureOpen.value)
+
+        app.connect(endpoint, "user", null)
+        handshake(setup, 1)
+        app.requestCapture()
+        scope.runCurrent()   // the check's stream is stopped; its pump has not exited yet
+
+        assertFalse(check.captureOpen.value)
+        settle()
+        assertEquals(2, handles.size)   // the app's open
+        assertTrue(handles[0].destroyed)
+
+        check.setGateOpen(true)
+        check.requestCapture()
+        settle()
+
+        assertEquals(2, handles.size)   // the check did not reopen
+        assertFalse(handles[1].stopped)
+        assertFalse(check.captureOpen.value)
+        assertEquals(SessionStatus.Idle, check.state.status.value)
+        check.end()
+    }
+
+    @Test fun thePumpsOwnExitEndsTheCheck() = deterministic {
+        val handle = FakeCaptureHandle(blocking = false)
+        val setup = setup(newCapture = { handle })
+        val check = connectCheck(checks(setup))
+        handshake(setup)
+        check.requestCapture()
+        settle()
+        assertTrue(check.captureOpen.value)
+
+        handle.script(FakeCaptureHandle.Step.Unavailable)
+        settle()
+
+        assertFalse(check.captureOpen.value)
+        assertEquals(SessionStatus.Idle, check.state.status.value)
+        assertEquals(1, setup.call.ends)
+        check.end()
     }
 }
