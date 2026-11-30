@@ -41,6 +41,14 @@ struct PlayoutHandle {
 // here would be unreachable, and offer() in particular has no honest code left to answer with.
 inline PlayoutHandle* self(jlong h) { return reinterpret_cast<PlayoutHandle*>(h); }
 
+// offer()'s two results as one jlong, because a JNI call returns a single primitive:
+//   bits 63..32  the offer code
+//   bits 31..0   the samples held ahead of the packet
+// VoiceReceiver.Offered reads it back; the two must agree.
+inline jlong packOffer(int32_t code, int32_t aheadSamples) {
+    return (jlong(code) << 32) | jlong(uint32_t(aheadSamples));
+}
+
 }  // namespace
 
 extern "C" {
@@ -67,7 +75,6 @@ JNIEXPORT void JNICALL FN(pause)(JNIEnv*, jobject, jlong h) {
     self(h)->playout->pause();
 }
 
-// The code in the high 32 bits, the samples held ahead in the low 32: zero unless accepted.
 JNIEXPORT jlong JNICALL
 FN(offer)(JNIEnv* env, jobject, jlong h, jint session, jbyteArray opusData, jlong frameNumber,
           jboolean terminator) {
@@ -80,7 +87,7 @@ FN(offer)(JNIEnv* env, jobject, jlong h, jint session, jbyteArray opusData, jlon
         // engine gives an oversized payload, reached one step earlier.
         if (terminator == JNI_TRUE)
             self(h)->engine->offer(session, nullptr, 0, uint64_t(frameNumber), true, arrival);
-        return jlong(pl::kOfferPacketTooLarge) << 32;
+        return packOffer(pl::kOfferPacketTooLarge, 0);
     }
     // Region copy onto the stack rather than a pin: the payload is at most kMaxPacketBytes, and a
     // pin here would be held across a mutex acquisition on the reader thread.
@@ -90,7 +97,8 @@ FN(offer)(JNIEnv* env, jobject, jlong h, jint session, jbyteArray opusData, jlon
     const int code = self(h)->engine->offer(session, len > 0 ? packet : nullptr, int(len),
                                             uint64_t(frameNumber), terminator == JNI_TRUE, arrival,
                                             &held);
-    return jlong(code) << 32 | (code == pl::kOfferAccepted ? uint32_t(held) : 0u);
+    // Zero unless accepted: `held` is the wait ahead only of a packet the engine took.
+    return packOffer(code, code == pl::kOfferAccepted ? held : 0);
 }
 
 JNIEXPORT jint JNICALL

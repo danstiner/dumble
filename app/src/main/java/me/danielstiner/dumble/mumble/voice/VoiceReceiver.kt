@@ -50,16 +50,24 @@ class VoiceReceiver(
     // Seam: where the poll runs; a session passes the app state's.
     context: CoroutineContext = Dispatchers.Default,
 ) {
-    /** What [PlayoutHandle.offer] answers. [code] is one of [NativePlayout]'s `OFFER_*` codes.
-     *  [aheadSamples] is what the engine held for the sender before an accepted packet, queued or
-     *  decoded and not yet played: the wait ahead of it. Zero unless accepted. */
+    /**
+     * What [PlayoutHandle.offer] answers: two Ints in the one Long the native `offer` returns
+     * (`packOffer` in playout_jni.cpp writes it; the two must agree).
+     *
+     *     bits 63..32  [code]
+     *     bits 31..0   [aheadSamples]
+     */
     @JvmInline
     value class Offered(private val packed: Long) {
         constructor(code: Int, aheadSamples: Int) :
-            this(code.toLong() shl 32 or (aheadSamples.toLong() and 0xFFFFFFFFL))
+            this((code.toLong() shl 32) or (aheadSamples.toLong() and 0xFFFF_FFFFL))
 
-        val code: Int get() = (packed shr 32).toInt()
-        val aheadSamples: Int get() = packed.toInt()
+        /** One of [NativePlayout]'s `OFFER_*` codes. */
+        val code: Int get() = (packed ushr 32).toInt()
+
+        /** What the engine held for the sender before an accepted packet, queued or decoded and
+         *  not yet played: the wait ahead of it. Zero unless accepted. */
+        val aheadSamples: Int get() = (packed and 0xFFFF_FFFFL).toInt()
     }
 
     /** Seam so JVM tests can drive the receiver without loading native code. */
