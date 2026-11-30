@@ -62,6 +62,8 @@ internal class Session(
     /** Never cancelled; the launches that block. */
     private val blockingScope: CoroutineScope,
     transmitMode: () -> TransmitMode,
+    /** Where this session's capture packets go in place of [sendVoice]. */
+    captureWire: ((ByteArray) -> Boolean)? = null,
 ) {
     private val pinStore = parts.pinStore
     private val newTransport = parts.newTransport
@@ -103,7 +105,8 @@ internal class Session(
         private set
     /** The flags [CaptureLifecycle] reads to open or close this session's microphone. */
     val capture = CaptureState(
-        id, publisher, { isLive }, { selfState.muted }, ::sendVoice, parts.newCapture, transmitMode,
+        id, publisher, { isLive }, { selfState.muted }, captureWire ?: ::sendVoice,
+        parts.newCapture, transmitMode,
     )
     /** Self-mute and self-deafen as last asked for, not as last sent: a tap during a reconnect
      *  reaches no connection, and this is what the replacement is told. */

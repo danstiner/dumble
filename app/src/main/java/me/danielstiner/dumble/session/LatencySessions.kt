@@ -1,15 +1,20 @@
 package me.danielstiner.dumble.session
 
+import android.util.Log
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import me.danielstiner.dumble.mumble.connection.Connection
 import me.danielstiner.dumble.mumble.net.MumbleEndpoint
 import me.danielstiner.dumble.mumble.net.PinStore
+import me.danielstiner.dumble.mumble.proto.MumbleUdpProtos
 import me.danielstiner.dumble.mumble.voice.TransmitMode
+import me.danielstiner.dumble.mumble.voice.VoiceSender
 import me.danielstiner.dumble.mumble.voice.latency.ArrivedPacket
+import me.danielstiner.dumble.mumble.voice.latency.CapturedPacket
 import me.danielstiner.dumble.mumble.voice.latency.LatencySession
 import me.danielstiner.dumble.mumble.voice.latency.RecordingPlayout
 import kotlin.coroutines.CoroutineContext
@@ -20,13 +25,16 @@ internal interface LatencyHost {
      *  check's session first. */
     fun connect(
         endpoint: MumbleEndpoint, username: String, pins: PinStore,
-        arrived: (ArrivedPacket) -> Unit,
+        captured: (CapturedPacket) -> Unit, arrived: (ArrivedPacket) -> Unit,
     ): HostedLatencySession?
 }
 
 internal interface HostedLatencySession : LatencySession {
     /** The check's own; nothing else observes it. */
     val state: SessionState
+    /** True from the microphone's open until its first close, which ends the check. */
+    val captureOpen: StateFlow<Boolean>
+    fun requestCapture()
     fun requestAudioRoute(routeId: String)
     /** Ends and closes the session; a second call does nothing. */
     fun end()
@@ -54,32 +62,57 @@ internal class LatencySessions(
     @Synchronized
     override fun connect(
         endpoint: MumbleEndpoint, username: String, pins: PinStore,
-        arrived: (ArrivedPacket) -> Unit,
+        captured: (CapturedPacket) -> Unit, arrived: (ArrivedPacket) -> Unit,
     ): HostedLatencySession? {
         val status = appStatus.value
         if (status != SessionStatus.Idle && status !is SessionStatus.Error) return null
         last?.end()
         val publisher = Publisher(SessionState(), Any())
+        val captureOpen = MutableStateFlow(false)
+        lateinit var hosted: Hosted
         val session = Session(
             ++lastId, publisher, endpoint, username, null,
             parts.copy(
                 pinStore = pins,
                 newPlayout = { parts.newPlayout()?.let { RecordingPlayout(it, clock, arrived) } },
+                newCapture = {
+                    parts.newCapture()?.let { Watched(it, captureOpen) { hosted.end() } }
+                },
             ),
             MutableStateFlow(0), parentScope = scope, blockingScope = blockingScope,
-            transmitMode = { TransmitMode.PushToTalk },
+            transmitMode = { TransmitMode.PushToTalk }, captureWire = captureWire(captured),
         )
         synchronized(publisher.lock) { session.startCall() }
         session.start()
-        return Hosted(session, publisher).also { last = it }
+        hosted = Hosted(session, publisher, captureOpen)
+        last = hosted
+        return hosted
     }
 
     private inner class Hosted(
         private val session: Session,
         private val publisher: Publisher,
+        override val captureOpen: StateFlow<Boolean>,
     ) : HostedLatencySession {
+        /** The connection the first inject went to; a reconnect makes a new one. */
+        private var injectsTo: Connection? = null
+
         override val clock get() = this@LatencySessions.clock
         override val state get() = publisher.state
+
+        override fun requestCapture() = parts.captures.acquire(session.capture)
+
+        override fun setGateOpen(open: Boolean) = parts.captures.press(session.capture, open)
+
+        @Synchronized
+        override fun inject(frameNumber: Long, opusData: ByteArray, terminator: Boolean): Boolean {
+            val connection = session.connection ?: return false
+            if (injectsTo == null) injectsTo = connection
+            if (injectsTo !== connection) return false
+            val target = VoiceSender.SERVER_LOOPBACK_TARGET
+            val packet = VoiceSender.voicePacket(target, frameNumber, terminator, opusData)
+            return connection.sendVoice(packet)
+        }
 
         override fun requestAudioRoute(routeId: String) = parts.call.requestRoute(routeId)
 
@@ -92,7 +125,48 @@ internal class LatencySessions(
         }
     }
 
+    /** The pump's wire on a check's session: the packet goes to the check and nowhere else. A
+     *  throw from the check must not end the pump, so it is logged once and the packet still
+     *  counts as delivered. */
+    private fun captureWire(captured: (CapturedPacket) -> Unit): (ByteArray) -> Boolean {
+        var failed = false
+        return { packet ->
+            val at = clock.markNow()
+            try {
+                val audio = MumbleUdpProtos.Audio.parser().parseFrom(packet, 1, packet.size - 1)
+                captured(CapturedPacket(audio.frameNumber, audio.opusData.toByteArray(), at))
+            } catch (t: Throwable) {
+                // Once: packets come fifty a second.
+                if (!failed) Log.e(TAG, "capture record failed", t)
+                failed = true
+            }
+            true
+        }
+    }
+
+    /**
+     * Open from construction until the first close, which the lifecycle makes on every path and
+     * which ends the check: a session that is no longer live cannot reopen the microphone, so a
+     * late press cannot take it back from a user who preempted it. [closed] runs before the
+     * handle's own close, so a handle whose close throws has still ended the check.
+     */
+    private class Watched(
+        private val handle: VoiceSender.CaptureHandle,
+        private val open: MutableStateFlow<Boolean>,
+        private val closed: () -> Unit,
+    ) : VoiceSender.CaptureHandle by handle {
+        init { open.value = true }
+
+        override fun stop() { close(); handle.stop() }
+
+        override fun destroy() { close(); handle.destroy() }
+
+        private fun close() { open.value = false; closed() }
+    }
+
     private companion object {
+        const val TAG = "LatencySessions"
+
         const val ID_BASE = 1_000_000
     }
 }
