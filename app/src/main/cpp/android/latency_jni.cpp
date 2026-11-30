@@ -37,9 +37,8 @@ JNIEXPORT jint JNICALL FN(codecDelaySamples)(JNIEnv*, jobject, jint bitrate) {
     return jint(lat::codecDelay(bitrate));
 }
 
-// Three numbers as one array, because a JNI call returns a single value; NativeLatencyProbe's
-// locateSamples names them. It builds `frames` and `packets` from one list, so they are the same
-// length.
+// Three numbers as one array, because JNI returns a single value. The caller builds `frames` and
+// `packets` from one list, so they are the same length.
 JNIEXPORT jdoubleArray JNICALL
 FN(locateSamples)(JNIEnv* env, jobject, jlongArray frames, jobjectArray packets, jint bitrate) {
     const jsize n = env->GetArrayLength(frames);
