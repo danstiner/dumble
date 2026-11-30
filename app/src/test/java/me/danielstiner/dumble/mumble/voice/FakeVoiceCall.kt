@@ -7,8 +7,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * Lets a test drive a hold or a resume synchronously, without AndroidVoiceCall's main-looper hop.
  * Commands apply inside the call, in the order the real call's looper would apply them: a start
- * supersedes silently, and a superseded call's end does nothing. A second end of the same call
- * throws here, though the real call ignores it: an owner ending twice is a bug.
+ * supersedes silently, and a superseded call's end does nothing, whatever id it carries. A second
+ * end of the same call throws here, though the real call ignores it: an owner ending twice is a
+ * bug.
  */
 class FakeVoiceCall : VoiceCall {
     /** Server host per start(), in order — so a test can assert what the call was opened against. */
@@ -21,6 +22,7 @@ class FakeVoiceCall : VoiceCall {
 
     private val lock = Any()
     private var liveId = NO_CALL
+    private var live: Any? = null
     /** Whether the platform currently holds an un-ended call — for a test to check that the
      *  app state's own idea of "connected" and the platform's idea of "a call exists" agree. */
     val hasLiveCall: Boolean get() = synchronized(lock) { liveId != NO_CALL }
@@ -38,10 +40,12 @@ class FakeVoiceCall : VoiceCall {
         onHeld: (Boolean) -> Unit,
         onRoutes: (AudioRoutes) -> Unit,
     ): () -> Unit {
+        val token = Any()
         synchronized(lock) {
             starts += endpoint.host
             startedIds += id
             liveId = id
+            live = token
             this.onHeld[id] = onHeld
             this.onRoutes[id] = onRoutes
         }
@@ -50,8 +54,9 @@ class FakeVoiceCall : VoiceCall {
             synchronized(lock) {
                 check(!called) { "end of call $id called twice" }
                 called = true
-                if (liveId == id) {
+                if (live === token) {
                     liveId = NO_CALL
+                    live = null
                     ends++
                 }
             }
