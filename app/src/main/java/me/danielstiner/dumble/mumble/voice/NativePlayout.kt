@@ -71,17 +71,15 @@ object NativePlayout {
     external fun start(handle: Long): Boolean
     external fun pause(handle: Long)
 
-    /** With [ahead], of one entry, an accepted packet also fills it with the samples held for
-     *  [session] before the packet: queued, plus decoded and not yet played. A packet that is not
-     *  accepted leaves it alone. */
+    /** The code is in the high 32 bits; the low 32 are the samples held for [session] before the
+     *  packet, queued plus decoded and not yet played: zero unless accepted. */
     external fun offer(
         handle: Long,
         session: Int,
         opusData: ByteArray,
         frameNumber: Long,
         terminator: Boolean,
-        ahead: IntArray? = null,
-    ): Int
+    ): Long
 
     external fun readStats(
         handle: Long,
@@ -97,13 +95,8 @@ object NativePlayout {
 
 /** The real [VoiceReceiver.PlayoutHandle], one native handle per receiver. */
 class NativePlayoutHandle(private val handle: Long) : VoiceReceiver.PlayoutHandle {
-    // One array for every offer: the receiver offers under its monitor, one packet at a time.
-    private val ahead = IntArray(1)
-
-    override fun offer(session: Int, opusData: ByteArray, frameNumber: Long, terminator: Boolean): VoiceReceiver.Offered {
-        val code = NativePlayout.offer(handle, session, opusData, frameNumber, terminator, ahead)
-        return VoiceReceiver.Offered(code, ahead[0])
-    }
+    override fun offer(session: Int, opusData: ByteArray, frameNumber: Long, terminator: Boolean): VoiceReceiver.Offered =
+        VoiceReceiver.Offered(NativePlayout.offer(handle, session, opusData, frameNumber, terminator))
 
     override fun readStats(
         sessions: IntArray,

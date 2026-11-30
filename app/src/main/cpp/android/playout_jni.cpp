@@ -67,9 +67,10 @@ JNIEXPORT void JNICALL FN(pause)(JNIEnv*, jobject, jlong h) {
     self(h)->playout->pause();
 }
 
-JNIEXPORT jint JNICALL
+// The code in the high 32 bits, the samples held ahead in the low 32: zero unless accepted.
+JNIEXPORT jlong JNICALL
 FN(offer)(JNIEnv* env, jobject, jlong h, jint session, jbyteArray opusData, jlong frameNumber,
-          jboolean terminator, jintArray ahead) {
+          jboolean terminator) {
     const auto arrival = dumble::BootClock::now();
     const jsize len = env->GetArrayLength(opusData);
     if (len > pl::kMaxPacketBytes) {
@@ -79,7 +80,7 @@ FN(offer)(JNIEnv* env, jobject, jlong h, jint session, jbyteArray opusData, jlon
         // engine gives an oversized payload, reached one step earlier.
         if (terminator == JNI_TRUE)
             self(h)->engine->offer(session, nullptr, 0, uint64_t(frameNumber), true, arrival);
-        return pl::kOfferPacketTooLarge;
+        return jlong(pl::kOfferPacketTooLarge) << 32;
     }
     // Region copy onto the stack rather than a pin: the payload is at most kMaxPacketBytes, and a
     // pin here would be held across a mutex acquisition on the reader thread.
@@ -88,12 +89,8 @@ FN(offer)(JNIEnv* env, jobject, jlong h, jint session, jbyteArray opusData, jlon
     int32_t held = 0;
     const int code = self(h)->engine->offer(session, len > 0 ? packet : nullptr, int(len),
                                             uint64_t(frameNumber), terminator == JNI_TRUE, arrival,
-                                            ahead ? &held : nullptr);
-    if (ahead && code == pl::kOfferAccepted) {
-        const jint out = held;
-        env->SetIntArrayRegion(ahead, 0, 1, &out);
-    }
-    return code;
+                                            &held);
+    return jlong(code) << 32 | (code == pl::kOfferAccepted ? uint32_t(held) : 0u);
 }
 
 JNIEXPORT jint JNICALL

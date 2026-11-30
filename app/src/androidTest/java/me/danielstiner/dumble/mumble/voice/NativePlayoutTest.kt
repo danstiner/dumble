@@ -31,6 +31,9 @@ class NativePlayoutTest {
     private var frame = 5000L
     private fun nextFrame() = frame++
 
+    private fun offer(session: Int, opus: ByteArray, terminator: Boolean) =
+        VoiceReceiver.Offered(NativePlayout.offer(handle, session, opus, nextFrame(), terminator))
+
     private class Stats {
         val sessions = IntArray(MAX_SPEAKERS)
         val depths = IntArray(MAX_SPEAKERS)
@@ -110,7 +113,7 @@ class NativePlayoutTest {
         val huge = ByteArray(MAX_PACKET_BYTES + 1)
         assertEquals(
             NativePlayout.OFFER_PACKET_TOO_LARGE,
-            NativePlayout.offer(handle, SESSION, huge, nextFrame(), true),
+            offer(SESSION, huge, true).code,
         )
         assertEquals("the terminator never reached the engine", 1, stats().speakers)
         assertEquals("an oversized payload must queue no samples", 0, stats().depthOf(SESSION))
@@ -123,7 +126,7 @@ class NativePlayoutTest {
         // peer violating the size bound.
         assertEquals(
             NativePlayout.OFFER_MALFORMED_PACKET,
-            NativePlayout.offer(handle, SESSION, byteArrayOf(3, 0), nextFrame(), false),
+            offer(SESSION, byteArrayOf(3, 0), false).code,
         )
     }
 
@@ -134,15 +137,15 @@ class NativePlayoutTest {
         // never dereferences it.
         assertEquals(
             NativePlayout.OFFER_ACCEPTED,
-            NativePlayout.offer(handle, SESSION, ByteArray(0), nextFrame(), true),
+            offer(SESSION, ByteArray(0), true).code,
         )
     }
 
     @Test
     fun depthsSessionsAndAudibleComeBackAsParallelArrays() {
-        NativePlayout.offer(handle, 4, TONE_10MS, nextFrame(), false)
-        NativePlayout.offer(handle, 4, TONE_10MS, nextFrame(), false)
-        NativePlayout.offer(handle, 8, TONE_10MS, nextFrame(), false)
+        offer(4, TONE_10MS, false)
+        offer(4, TONE_10MS, false)
+        offer(8, TONE_10MS, false)
         val stats = stats()
         assertEquals(2, stats.speakers)
         // 10 ms apiece at the sample rate the engine was created with. Wrong-index bugs in the
@@ -165,12 +168,12 @@ class NativePlayoutTest {
             assertEquals(
                 "session $session was refused below the cap",
                 NativePlayout.OFFER_ACCEPTED,
-                NativePlayout.offer(handle, session, TONE_10MS, nextFrame(), false),
+                offer(session, TONE_10MS, false).code,
             )
         }
         assertEquals(
             NativePlayout.OFFER_SPEAKER_CAP,
-            NativePlayout.offer(handle, MAX_SPEAKERS + 1, TONE_10MS, nextFrame(), false),
+            offer(MAX_SPEAKERS + 1, TONE_10MS, false).code,
         )
         val stats = stats()
         assertEquals(MAX_SPEAKERS, stats.speakers)
@@ -192,11 +195,12 @@ class NativePlayoutTest {
 
     @Test
     fun offerReportsWhatWasAheadOfThePacket() {
-        val ahead = intArrayOf(-1)
-        assertEquals(NativePlayout.OFFER_ACCEPTED, NativePlayout.offer(handle, SESSION, TONE_10MS, nextFrame(), false, ahead))
-        assertEquals("nothing ahead of the first packet", 0, ahead[0])
-        assertEquals(NativePlayout.OFFER_ACCEPTED, NativePlayout.offer(handle, SESSION, TONE_10MS, nextFrame(), false, ahead))
-        assertEquals("the first packet, queued: no stream is pulling", FRAME_SAMPLES, ahead[0])
+        val first = offer(SESSION, TONE_10MS, false)
+        assertEquals(NativePlayout.OFFER_ACCEPTED, first.code)
+        assertEquals("nothing ahead of the first packet", 0, first.aheadSamples)
+        val second = offer(SESSION, TONE_10MS, false)
+        assertEquals(NativePlayout.OFFER_ACCEPTED, second.code)
+        assertEquals("the first packet, queued: no stream is pulling", FRAME_SAMPLES, second.aheadSamples)
     }
 
     private companion object {

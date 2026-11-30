@@ -52,8 +52,15 @@ class VoiceReceiver(
 ) {
     /** What [PlayoutHandle.offer] answers. [code] is one of [NativePlayout]'s `OFFER_*` codes.
      *  [aheadSamples] is what the engine held for the sender before an accepted packet, queued or
-     *  decoded and not yet played: the wait ahead of it. It means nothing for a refused packet. */
-    class Offered(val code: Int, val aheadSamples: Int)
+     *  decoded and not yet played: the wait ahead of it. Zero unless accepted. */
+    @JvmInline
+    value class Offered(private val packed: Long) {
+        constructor(code: Int, aheadSamples: Int) :
+            this(code.toLong() shl 32 or (aheadSamples.toLong() and 0xFFFFFFFFL))
+
+        val code: Int get() = (packed shr 32).toInt()
+        val aheadSamples: Int get() = packed.toInt()
+    }
 
     /** Seam so JVM tests can drive the receiver without loading native code. */
     interface PlayoutHandle {
