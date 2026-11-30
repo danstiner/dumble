@@ -71,8 +71,7 @@ object NativePlayout {
     external fun start(handle: Long): Boolean
     external fun pause(handle: Long)
 
-    /** The code is in the high 32 bits; the low 32 are the samples held for [session] before the
-     *  packet, queued plus decoded and not yet played: zero unless accepted. */
+    /** Two results in one Long; [VoiceReceiver.Offered] reads them and documents the layout. */
     external fun offer(
         handle: Long,
         session: Int,
