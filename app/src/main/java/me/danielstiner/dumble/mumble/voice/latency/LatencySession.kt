@@ -14,3 +14,10 @@ interface LatencySession {
     /** Opens or shuts the push-to-talk gate; nothing else drives it. */
     fun setGateOpen(open: Boolean)
 }
+
+/** The capture effects a check turns off; [CaptureEffects] on a device, a fake in JVM tests. */
+interface CheckEffects {
+    val names: List<String>
+    fun allOff(): Boolean
+    fun restore(): Boolean
+}
