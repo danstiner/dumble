@@ -31,7 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.ExperimentalTime
 
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTime::class)
-class CheckSessionsTest {
+class LatencySessionsTest {
 
     @get:Rule val timeout = hangGuard()
 
@@ -71,7 +71,7 @@ class CheckSessionsTest {
     private fun Rig.checks(
         setup: Setup,
         appStatus: SessionStatus = SessionStatus.Idle,
-    ) = CheckSessions(setup.parts, MutableStateFlow(appStatus), clock, dispatcher, dispatcher)
+    ) = LatencySessions(setup.parts, MutableStateFlow(appStatus), clock, dispatcher, dispatcher)
 
     /** Feeds the nth transport its ServerSync once its handshake has started, then settles. */
     private fun Rig.handshake(setup: Setup, index: Int = 0): FakeControlTransport =
@@ -91,21 +91,21 @@ class CheckSessionsTest {
     )
 
     private fun Rig.connectCheck(
-        checks: CheckSessions, pins: PinStore = InMemoryPinStore(),
+        checks: LatencySessions, pins: PinStore = InMemoryPinStore(),
         arrived: (ArrivedPacket) -> Unit = {},
-    ) = checks.connectForCheck(endpoint, "user", pins, arrived)!!
+    ) = checks.connect(endpoint, "user", pins, arrived)!!
 
     @Test fun aCheckIsRefusedUnlessTheAppIsIdleOrInError() = deterministic {
         val setup = setup()
         for (status in listOf(SessionStatus.Connecting, SessionStatus.AwaitingTrust("aa"))) {
-            assertNull(checks(setup, status).connectForCheck(endpoint, "user", InMemoryPinStore()) {})
+            assertNull(checks(setup, status).connect(endpoint, "user", InMemoryPinStore()) {})
         }
         settle()
         assertTrue(setup.transports.isEmpty())
         assertTrue(setup.call.starts.isEmpty())
 
         val error = checks(setup, SessionStatus.Error(ErrorKind.TIMEOUT, "late"))
-        val check = error.connectForCheck(endpoint, "user", InMemoryPinStore()) {}
+        val check = error.connect(endpoint, "user", InMemoryPinStore()) {}
         assertNotNull(check)
         settle()
         assertEquals(1, setup.call.starts.size)
@@ -183,7 +183,7 @@ class CheckSessionsTest {
     @Test fun aUsersConnectDuringACheckKeepsTheUsersCall() = deterministic {
         val setup = setup(pins = InMemoryPinStore())
         val app = own(AppStateImpl(setup.parts, dispatcher, dispatcher))
-        val checks = CheckSessions(setup.parts, app.status, clock, dispatcher, dispatcher)
+        val checks = LatencySessions(setup.parts, app.status, clock, dispatcher, dispatcher)
         val check = connectCheck(checks)
         settle()
         app.connect(endpoint, "user", null)

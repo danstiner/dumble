@@ -10,21 +10,21 @@ import me.danielstiner.dumble.mumble.net.MumbleEndpoint
 import me.danielstiner.dumble.mumble.net.PinStore
 import me.danielstiner.dumble.mumble.voice.TransmitMode
 import me.danielstiner.dumble.mumble.voice.latency.ArrivedPacket
-import me.danielstiner.dumble.mumble.voice.latency.CheckSession
+import me.danielstiner.dumble.mumble.voice.latency.LatencySession
 import me.danielstiner.dumble.mumble.voice.latency.RecordingPlayout
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.TimeSource
 
-internal interface CheckHost {
+internal interface LatencyHost {
     /** Null, with nothing built, unless the app is idle or showing an error. Ends an earlier
      *  check's session first. */
-    fun connectForCheck(
+    fun connect(
         endpoint: MumbleEndpoint, username: String, pins: PinStore,
         arrived: (ArrivedPacket) -> Unit,
-    ): HostedCheck?
+    ): HostedLatencySession?
 }
 
-internal interface HostedCheck : CheckSession {
+internal interface HostedLatencySession : LatencySession {
     /** The check's own; nothing else observes it. */
     val state: SessionState
     fun requestAudioRoute(routeId: String)
@@ -37,25 +37,25 @@ internal interface HostedCheck : CheckSession {
  * its own state, pins and arrival hook, so it never touches the app's. Only the last check stays
  * open.
  */
-internal class CheckSessions(
+internal class LatencySessions(
     private val parts: SessionParts,
     private val appStatus: StateFlow<SessionStatus>,
     private val clock: TimeSource.WithComparableMarks = TimeSource.Monotonic,
     context: CoroutineContext = Dispatchers.Default,
     blocking: CoroutineDispatcher = Dispatchers.IO,
-) : CheckHost {
+) : LatencyHost {
     private val scope = CoroutineScope(context + SupervisorJob())
     private val blockingScope = CoroutineScope(SupervisorJob() + blocking)
 
     /** Above the app state's id range, so a log line shows whose session it is. */
     private var lastId = ID_BASE
-    private var last: Check? = null
+    private var last: Hosted? = null
 
     @Synchronized
-    override fun connectForCheck(
+    override fun connect(
         endpoint: MumbleEndpoint, username: String, pins: PinStore,
         arrived: (ArrivedPacket) -> Unit,
-    ): HostedCheck? {
+    ): HostedLatencySession? {
         val status = appStatus.value
         if (status != SessionStatus.Idle && status !is SessionStatus.Error) return null
         last?.end()
@@ -71,14 +71,14 @@ internal class CheckSessions(
         )
         synchronized(publisher.lock) { session.startCall() }
         session.start()
-        return Check(session, publisher).also { last = it }
+        return Hosted(session, publisher).also { last = it }
     }
 
-    private inner class Check(
+    private inner class Hosted(
         private val session: Session,
         private val publisher: Publisher,
-    ) : HostedCheck {
-        override val clock get() = this@CheckSessions.clock
+    ) : HostedLatencySession {
+        override val clock get() = this@LatencySessions.clock
         override val state get() = publisher.state
 
         override fun requestAudioRoute(routeId: String) = parts.call.requestRoute(routeId)
