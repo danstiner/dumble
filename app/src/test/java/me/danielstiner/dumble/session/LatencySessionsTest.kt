@@ -30,8 +30,8 @@ import me.danielstiner.dumble.mumble.voice.latency.CheckEffects
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -92,9 +92,6 @@ class LatencySessionsTest {
         effects: () -> CheckEffects = { FakeEffects() },
     ) = LatencySessions(setup.parts, appStatus, effects, clock, dispatcher, dispatcher)
 
-    private fun Rig.checks(setup: Setup, appStatus: SessionStatus) =
-        checks(setup, MutableStateFlow(appStatus))
-
     /** Feeds the nth transport its ServerSync once its handshake has started, then settles. */
     private fun Rig.handshake(setup: Setup, index: Int = 0): FakeControlTransport =
         startedTransportAt(setup.transports, index).also {
@@ -120,13 +117,16 @@ class LatencySessionsTest {
     @Test fun aCheckIsRefusedUnlessTheAppIsIdleOrInError() = deterministic {
         val setup = setup()
         for (status in listOf(SessionStatus.Connecting, SessionStatus.AwaitingTrust("aa"))) {
-            assertNull(checks(setup, status).connect(endpoint, "user", InMemoryPinStore(), {}) {})
+            val refused = checks(setup, MutableStateFlow(status))
+            assertNull(refused.connect(endpoint, "user", InMemoryPinStore(), {}) {})
         }
         settle()
         assertTrue(setup.transports.isEmpty())
         assertTrue(setup.call.starts.isEmpty())
 
-        val error = checks(setup, SessionStatus.Error(ErrorKind.TIMEOUT, "late"))
+        val error = checks(
+            setup, MutableStateFlow(SessionStatus.Error(ErrorKind.TIMEOUT, "late")),
+        )
         val check = error.connect(endpoint, "user", InMemoryPinStore(), {}) {}
         assertNotNull(check)
         settle()
@@ -202,20 +202,43 @@ class LatencySessionsTest {
         assertFalse(setup.call.hasLiveCall)
     }
 
-    @Test fun aUsersConnectDuringACheckKeepsTheUsersCall() = deterministic {
-        val setup = setup(pins = InMemoryPinStore())
+    @Test fun aUsersConnectEndsTheCheckAndKeepsTheUsersCall() = deterministic {
+        val handles = CopyOnWriteArrayList<FakeCaptureHandle>()
+        val setup = setup(
+            pins = InMemoryPinStore(),
+            newCapture = { FakeCaptureHandle(blocking = false).also { handles += it } },
+        )
         val app = own(AppStateImpl(setup.parts, dispatcher, dispatcher))
-        val checks = checks(setup, app.status)
-        val check = connectCheck(checks)
+        val check = connectCheck(checks(setup, app.status))
+        handshake(setup)
+        check.requestCapture()
         settle()
+        assertTrue(check.captureOpen.value)
+
         app.connect(endpoint, "user", null)
         settle()
+
+        assertEquals(SessionStatus.Idle, check.state.status.value)
+        assertTrue(setup.transports[0].closed)
+        assertFalse(check.captureOpen.value)
+        assertTrue(setup.call.hasLiveCall)
+        assertEquals(0, setup.call.ends)
+
+        check.requestCapture()
+        settle()
+        assertEquals(1, handles.size)
+    }
+
+    @Test fun aFinishedChecksWatchStops() = deterministic {
+        val appStatus = MutableStateFlow<SessionStatus>(SessionStatus.Idle)
+        val check = connectCheck(checks(setup(), appStatus))
+        settle()
+        assertEquals(1, appStatus.subscriptionCount.value)
 
         check.end()
         settle()
 
-        assertTrue(setup.call.hasLiveCall)
-        assertEquals(0, setup.call.ends)
+        assertEquals(0, appStatus.subscriptionCount.value)
     }
 
     @Test fun effectsAreOffWhileCaptureIsOpen() = deterministic {
@@ -262,7 +285,8 @@ class LatencySessionsTest {
             pins = InMemoryPinStore(), newCapture = { FakeCaptureHandle(blocking = false) },
         )
         val app = own(AppStateImpl(setup.parts, dispatcher, dispatcher))
-        val check = connectCheck(checks(setup, app.status, { effects }))
+        // Status stays idle so the preemption, not the status watch, closes the check's microphone.
+        val check = connectCheck(checks(setup, effects = { effects }))
         handshake(setup)
         check.requestCapture()
         settle()
@@ -401,8 +425,8 @@ class LatencySessionsTest {
             newCapture = { FakeCaptureHandle(blocking = false).also { handles += it } },
         )
         val app = own(AppStateImpl(setup.parts, dispatcher, dispatcher))
-        val checks = checks(setup, app.status)
-        val check = connectCheck(checks)
+        // Status stays idle so the preemption, not the status watch, closes the check's microphone.
+        val check = connectCheck(checks(setup))
         handshake(setup)
         check.requestCapture()
         settle()

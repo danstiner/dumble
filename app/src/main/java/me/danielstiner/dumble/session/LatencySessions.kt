@@ -3,10 +3,13 @@ package me.danielstiner.dumble.session
 import android.util.Log
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import me.danielstiner.dumble.mumble.connection.Connection
 import me.danielstiner.dumble.mumble.net.MumbleEndpoint
 import me.danielstiner.dumble.mumble.net.PinStore
@@ -23,7 +26,8 @@ import kotlin.time.TimeSource
 
 internal interface LatencyHost {
     /** Null, with nothing built, unless the app is idle or showing an error. Ends an earlier
-     *  check's session first. */
+     *  check's session first. A user's session starting ends the new check, which can happen
+     *  before this returns. */
     fun connect(
         endpoint: MumbleEndpoint, username: String, pins: PinStore,
         captured: (CapturedPacket) -> Unit, arrived: (ArrivedPacket) -> Unit,
@@ -70,7 +74,7 @@ internal class LatencySessions(
         captured: (CapturedPacket) -> Unit, arrived: (ArrivedPacket) -> Unit,
     ): HostedLatencySession? {
         val status = appStatus.value
-        if (status != SessionStatus.Idle && status !is SessionStatus.Error) return null
+        if (!isIdleOrError(status)) return null
         last?.end()
         val publisher = Publisher(SessionState(), Any())
         val captureOpen = MutableStateFlow(false)
@@ -101,14 +105,23 @@ internal class LatencySessions(
         private val session: Session,
         private val publisher: Publisher,
         override val captureOpen: StateFlow<Boolean>,
-        private val effectsOpened: StateFlow<CheckEffects?>,
+        private val heldEffects: StateFlow<CheckEffects?>,
     ) : HostedLatencySession {
         /** The connection the first inject went to; a reconnect makes a new one. */
         private var injectsTo: Connection? = null
 
+        /** Ends the check when the app's status leaves idle or error. Lazy so it cannot end the
+         *  check before this field is set; [end] cancels it. */
+        private val watch = scope.launch(start = CoroutineStart.LAZY) {
+            appStatus.first { !isIdleOrError(it) }
+            end()
+        }
+
+        init { watch.start() }
+
         override val clock get() = this@LatencySessions.clock
         override val state get() = publisher.state
-        override val effects get() = effectsOpened.value
+        override val effects get() = heldEffects.value
 
         override fun requestCapture() = parts.captures.acquire(session.capture)
 
@@ -127,6 +140,7 @@ internal class LatencySessions(
         override fun requestAudioRoute(routeId: String) = parts.call.requestRoute(routeId)
 
         override fun end() {
+            watch.cancel()
             val ended = synchronized(publisher.lock) {
                 publisher.close()
                 session.end(superseded = false).also { if (it) state.reset(SessionStatus.Idle) }
@@ -199,6 +213,9 @@ internal class LatencySessions(
             closed()
         }
     }
+
+    private fun isIdleOrError(status: SessionStatus) =
+        status == SessionStatus.Idle || status is SessionStatus.Error
 
     private companion object {
         const val TAG = "LatencySessions"
