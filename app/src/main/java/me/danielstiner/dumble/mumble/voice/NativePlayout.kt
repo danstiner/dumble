@@ -97,8 +97,13 @@ object NativePlayout {
 
 /** The real [VoiceReceiver.PlayoutHandle], one native handle per receiver. */
 class NativePlayoutHandle(private val handle: Long) : VoiceReceiver.PlayoutHandle {
-    override fun offer(session: Int, opusData: ByteArray, frameNumber: Long, terminator: Boolean) =
-        NativePlayout.offer(handle, session, opusData, frameNumber, terminator)
+    // One array for every offer: the receiver offers under its monitor, one packet at a time.
+    private val ahead = IntArray(1)
+
+    override fun offer(session: Int, opusData: ByteArray, frameNumber: Long, terminator: Boolean): VoiceReceiver.Offered {
+        val code = NativePlayout.offer(handle, session, opusData, frameNumber, terminator, ahead)
+        return VoiceReceiver.Offered(code, ahead[0])
+    }
 
     override fun readStats(
         sessions: IntArray,
