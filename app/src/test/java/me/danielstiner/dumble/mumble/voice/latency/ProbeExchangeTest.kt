@@ -30,23 +30,28 @@ class ProbeExchangeTest {
         var waits = 0
         val rig = Rig(this) { deadline ->
             delayUntil(deadline)
-            if (++waits == 6) delay(15.milliseconds)
+            if (++waits == 6 || waits == 83) delay(15.milliseconds)
         }
         val outcome = rig.start()
-        advance(5.seconds)
+        advance(16.seconds)
         assertTrue(outcome.getCompleted().isSuccess)
 
+        // Spurts start 1.5 s apart, and their frame numbers run on across the gaps.
         val warm = List(50) { n ->
             val at = 20.milliseconds * n + if (n == 5) 15.milliseconds else ZERO
             Sent(2L * n, "warm $n", n == 49, at)
         }
-        val spurt = List(33) { m ->
-            Sent(200L + 2 * m, "probe $m", m == 32, 2.seconds + 20.milliseconds * m)
+        val spurts = (0 until 8).flatMap { i ->
+            List(33) { m ->
+                val late = if (i == 0 && m == 32) 15.milliseconds else ZERO
+                val at = 2.seconds + 1500.milliseconds * i + 20.milliseconds * m + late
+                Sent(200L + 150 * i + 2 * m, "probe $m", m == 32, at)
+            }
         }
         val sent = rig.session.injects.map {
             Sent(it.frame, it.opus.decodeToString(), it.terminator, it.at - rig.origin)
         }
-        assertEquals(warm + spurt, sent)
+        assertEquals(warm + spurts, sent)
         assertEquals(
             listOf(
                 FakeProbeCodec.Silence(1.seconds),
@@ -56,12 +61,12 @@ class ProbeExchangeTest {
         )
     }
 
-    @Test fun theGateOpensWithTheProbeSpurtAndClosesAfterItsReturn() = runTest {
-        // The last probe packet goes at 2.64 s: its return plus 1 s, capped at 2 s after it was
-        // due.
+    @Test fun theGateOpensWithTheFirstSpurtAndClosesAfterTheLastReturn() = runTest {
+        // The last probe packet goes at 13.14 s; the gate closes 1 s after its return, and 2 s
+        // after it was due at the latest.
         val cases = listOf(
-            30.milliseconds to 3670.milliseconds,
-            1500.milliseconds to 4640.milliseconds,
+            30.milliseconds to 14170.milliseconds,
+            1500.milliseconds to 15140.milliseconds,
         )
         for ((echo, closes) in cases) {
             val rig = Rig(this)
@@ -70,79 +75,119 @@ class ProbeExchangeTest {
             advance(2500.milliseconds)
             val packet = CapturedPacket(250, byteArrayOf(1), rig.clock.markNow())
             rig.exchange.onCaptured(packet)
-            advance(3.seconds)
+            advance(14.seconds)
 
             assertTrue("$echo", outcome.getCompleted().isSuccess)
             assertEquals("$echo", listOf(true to 2.seconds, false to closes), rig.gate())
             assertEquals(
                 "$echo",
-                List(50) { false } + List(33) { true },
+                List(50) { false } + List(264) { true },
                 rig.session.injects.map { it.gateOpen },
             )
             assertEquals("$echo", listOf(listOf(packet)), rig.probe.searches)
         }
     }
 
-    @Test fun theReturnIsTheOnsetPacketFromOurOwnSession() = runTest {
+    @Test fun eachProbeHasItsOwnOnsetTimeAndIsToldItsIndex() = runTest {
+        val rig = Rig(this)
+        val outcome = rig.start()
+        advance(16.seconds)
+
+        val probes = outcome.getCompleted().getOrThrow()
+        val sent = probes.map { it.sent - rig.origin }
+        assertEquals(List(8) { 2200.milliseconds + 1500.milliseconds * it }, sent)
+        assertEquals(sent, rig.onsets.map { it.second })
+        assertEquals("told as t0 is marked, in order", List(8) { it }, rig.onsets.map { it.first })
+        assertEquals(CODEC_DELAY, rig.exchange.codecDelay)
+        assertEquals(
+            listOf("warming up") + List(8) { "sending probe ${it + 1} of 8" } +
+                "listening for the last probe",
+            rig.progress,
+        )
+    }
+
+    @Test fun aReturnIsMatchedToItsProbeByOnsetFrameFromOurOwnSession() = runTest {
         val rig = Rig(this)
         rig.session.echo = null
         val outcome = rig.start()
         fun arrive(session: Int, frame: Long, queued: Int) =
             ArrivedPacket(session, frame, rig.clock.markNow(), queued).also(rig.exchange::onArrived)
 
-        advance(2300.milliseconds)
-        arrive(OTHER, 220, 1)
-        arrive(SESSION, 218, 2)
-        arrive(SESSION, 222, 2)
-        val ours = arrive(SESSION, 220, 3)
-        arrive(SESSION, 220, 4)
-        advance(400.milliseconds)
-        arrive(OTHER, 264, 5)
+        // Probe 3's onset frame is 220 + 3 * 150.
+        advance(6.seconds)
+        arrive(OTHER, 670, 1)
+        arrive(SESSION, 668, 2)
+        arrive(SESSION, 672, 2)
+        val ours = arrive(SESSION, 670, 3)
+        arrive(SESSION, 670, 4)
+        advance(7100.milliseconds)
+        arrive(OTHER, 1314, 5)
         advance(100.milliseconds)
-        arrive(SESSION, 264, 6)
-        advance(1.seconds)
+        arrive(SESSION, 1314, 5)
+        advance(2.seconds)
 
-        assertTrue(outcome.getCompleted().isSuccess)
-        assertEquals(ours, rig.exchange.returned)
-        assertEquals(rig.origin + 2200.milliseconds, rig.exchange.sent)
-        assertEquals("told as t0 is marked", listOf(2200.milliseconds), rig.onsets)
-        assertEquals(CODEC_DELAY, rig.exchange.codecDelay)
-        assertEquals(false to 3800.milliseconds, rig.gate().last())
+        val probes = outcome.getCompleted().getOrThrow()
+        assertEquals(List(8) { if (it == 3) ours else null }, probes.map { it.returned })
+        assertEquals(false to 14200.milliseconds, rig.gate().last())
     }
 
-    @Test fun aMissingReturnTimesOutUnlessTheOnsetCameBack() = runTest {
-        // The cap counts from when the spurt's last packet was due, however late it went.
+    @Test fun onlyNoProbeReturningEndsTheExchange() = runTest {
+        // The cap counts from when the last spurt's last packet was due, however late it went.
         var waits = 0
         val rig = Rig(this) { deadline ->
             delayUntil(deadline)
-            if (++waits == 83) delay(100.milliseconds)
+            if (++waits == 314) delay(100.milliseconds)
         }
         rig.session.echo = null
         val outcome = rig.start()
-        advance(4640.milliseconds - 1.milliseconds)
+        advance(15140.milliseconds - 1.milliseconds)
         assertFalse(outcome.isCompleted)
         advance(1.milliseconds)
 
         assertEquals(
-            "the probe did not come back from the server",
+            "no probe came back from the server",
             outcome.getCompleted().exceptionOrNull()?.message,
         )
-        assertEquals(rig.origin + 2200.milliseconds, rig.exchange.sent)
-        assertNull(rig.exchange.returned)
-        assertEquals(false to 4640.milliseconds, rig.gate().last())
+        assertEquals(false to 15140.milliseconds, rig.gate().last())
 
-        // The onset back but never the spurt's last packet: the run still succeeds once the cap
-        // passes.
+        // One onset back, and never the last spurt's last packet: the run still returns all eight
+        // once the cap passes.
         val late = Rig(this)
         late.session.echo = null
         val heard = late.start()
         advance(2300.milliseconds)
         val ours = ArrivedPacket(SESSION, 220, late.clock.markNow(), 0)
             .also(late.exchange::onArrived)
-        advance(2340.milliseconds)
-        assertTrue(heard.getCompleted().isSuccess)
-        assertEquals(ours, late.exchange.returned)
-        assertEquals(false to 4640.milliseconds, late.gate().last())
+        advance(12840.milliseconds)
+        val probes = heard.getCompleted().getOrThrow()
+        assertEquals(List(8) { if (it == 0) ours else null }, probes.map { it.returned })
+        assertEquals(false to 15140.milliseconds, late.gate().last())
+    }
+
+    @Test fun captureIsCutIntoOneSlicePerProbeAtEachOnset() = runTest {
+        val rig = Rig(this)
+        rig.probe.located = Located(25.milliseconds, 0.9, 0.2)
+        // A slice starts at its probe's t0 and ends where the next begins; the last has no end.
+        // What was handed over between the gate opening and the first t0 is in none. The five
+        // slices between the second and the eighth are empty.
+        val early = CapturedPacket(50, ByteArray(0), rig.origin + 2100.milliseconds)
+        val first = listOf(100L to 2200.milliseconds, 102L to 3699.milliseconds)
+        val second = listOf(300L to 3700.milliseconds, 302L to 4000.milliseconds)
+        val eighth = listOf(900L to 12700.milliseconds, 902L to 14.seconds)
+        val slices = listOf(first, second, eighth).map { slice ->
+            slice.map { (frame, at) -> CapturedPacket(frame, ByteArray(0), rig.origin + at) }
+        }
+        for (packet in listOf(early) + slices.flatten()) rig.exchange.onCaptured(packet)
+        val outcome = rig.start()
+        advance(16.seconds)
+
+        val probes = outcome.getCompleted().getOrThrow()
+        val heard = probes.map { it.heard?.at?.minus(rig.origin) }
+        assertEquals(slices, rig.probe.searches)
+        assertEquals(
+            listOf(3704.milliseconds, 4005.milliseconds) + List(5) { null } + 14005.milliseconds,
+            heard,
+        )
     }
 
     @Test fun theOnsetIsItsPacketsTimePlusItsPlaceInThePacket() = runTest {
@@ -179,8 +224,8 @@ class ProbeExchangeTest {
     }
 
     /** What an exchange hears when capture produced [packets], each a frame number and its time
-     *  since the origin, and the codec answers [located]: t2 since the origin, and the two
-     *  peaks. */
+     *  since the first probe was sent, and the codec answers [located]: t2 since then, and the
+     *  two peaks. */
     private fun TestScope.heard(
         located: Located,
         packets: List<Pair<Long, Duration>>,
@@ -188,12 +233,13 @@ class ProbeExchangeTest {
         val rig = Rig(this)
         rig.probe.located = located
         for ((frame, at) in packets) {
-            rig.exchange.onCaptured(CapturedPacket(frame, ByteArray(0), rig.origin + at))
+            val packet = CapturedPacket(frame, ByteArray(0), rig.origin + FIRST_ONSET + at)
+            rig.exchange.onCaptured(packet)
         }
         val outcome = rig.start()
-        advance(5.seconds)
-        return outcome.getCompleted().getOrThrow()?.let {
-            Triple(it.at?.minus(rig.origin), it.peak, it.nextPeak)
+        advance(16.seconds)
+        return outcome.getCompleted().getOrThrow().first().heard?.let {
+            Triple(it.at?.minus(rig.origin + FIRST_ONSET), it.peak, it.nextPeak)
         }
     }
 
@@ -240,16 +286,20 @@ class ProbeExchangeTest {
         val exchange = ProbeExchange(probe, waitUntil)
         val session = FakeLatencySession(scope).also { it.arrived = exchange::onArrived }
 
-        /** When [ProbeExchange.run] said the onset went, since [origin]. */
-        val onsets = mutableListOf<Duration>()
+        /** Each onset [ProbeExchange.run] reported: the probe's index, and its time since
+         *  [origin]. */
+        val onsets = mutableListOf<Pair<Int, Duration>>()
+        val progress = mutableListOf<String>()
 
         /** Each gate change, at its time since [origin]. */
         fun gate() = session.gateChanges.map { (open, at) -> open to at - origin }
 
-        fun start(): Deferred<Result<Heard?>> =
+        fun start(): Deferred<Result<List<Probe>>> =
             scope.async {
                 runCatching {
-                    exchange.run(session, SESSION) { onsets += clock.markNow() - origin }
+                    exchange.run(session, SESSION, progress::add) {
+                        onsets += it to clock.markNow() - origin
+                    }
                 }
             }
                 .also { scope.runCurrent() }
@@ -265,6 +315,7 @@ class ProbeExchangeTest {
     private companion object {
         const val SESSION = FakeLatencySession.SESSION
         const val OTHER = 8
+        val FIRST_ONSET = 2200.milliseconds
     }
 }
 
