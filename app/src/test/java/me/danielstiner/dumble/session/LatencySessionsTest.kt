@@ -134,6 +134,13 @@ class LatencySessionsTest {
         check!!.end()
     }
 
+    @Test fun aNewChecksStatusIsConnecting() = deterministic {
+        val check = connectCheck(checks(setup()))
+
+        assertEquals(SessionStatus.Connecting, check.state.status.value)
+        check.end()
+    }
+
     @Test fun aSecondCheckEndsTheFirst() = deterministic {
         val setup = setup()
         val checks = checks(setup)
