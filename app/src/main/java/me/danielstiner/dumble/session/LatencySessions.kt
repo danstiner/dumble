@@ -76,7 +76,8 @@ internal class LatencySessions(
         val status = appStatus.value
         if (!isIdleOrError(status)) return null
         last?.end()
-        val publisher = Publisher(SessionState(), Any())
+        val state = SessionState().also { it.status.value = SessionStatus.Connecting }
+        val publisher = Publisher(state, Any())
         val captureOpen = MutableStateFlow(false)
         val effects = MutableStateFlow<CheckEffects?>(null)
         lateinit var hosted: Hosted
