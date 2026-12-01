@@ -7,17 +7,12 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.seconds
 
-/** The probe as found in capture's packets. [offset] runs from the first packet's first sample to
- *  the probe's onset, and is null when the match does not count as found. [peak] is the match's
- *  normalized correlation, 0 to 1, and [nextPeak] the best one more than 5 ms from it. */
-data class Located(val offset: Duration?, val peak: Double, val nextPeak: Double)
-
 /**
  * The latency check's probe as Dumble's capture would encode it, and the search for it in the
  * packets capture produced. Binds `core/LatencyPackets` through `latency_jni.cpp` by symbol name;
  * R8 keeps native methods by AGP's default rule.
  */
-object NativeLatencyProbe {
+object NativeLatencyProbe : ProbeCodec {
     init { System.loadLibrary("dumble") }
 
     private val LONGEST = 10.seconds
@@ -25,19 +20,20 @@ object NativeLatencyProbe {
     /** [lead] of silence, the probe, then [tail] of silence, as 20 ms Opus packets from a new
      *  encoder. Neither may be negative or longer than 10 s. Empty if the encoder could not be
      *  built or failed. */
-    fun probeSpurt(lead: Duration, tail: Duration): List<ByteArray> = spurt(lead, true, tail)
+    override fun probeSpurt(lead: Duration, tail: Duration): List<ByteArray> =
+        spurt(lead, true, tail)
 
     /** [length] of silence, encoded as [probeSpurt] encodes. */
-    fun silence(length: Duration): List<ByteArray> = spurt(length, false, ZERO)
+    override fun silence(length: Duration): List<ByteArray> = spurt(length, false, ZERO)
 
     /** How much later the probe comes out of Opus than it went in. [locate] has taken it out of
      *  its offset already. Null if the probe was not found through Opus. */
-    fun codecDelay(): Duration? =
+    override fun codecDelay(): Duration? =
         codecDelaySamples(TRANSMIT_BITRATE).takeIf { it >= 0 }?.let { it.seconds / SAMPLE_RATE }
 
     /** Decodes [packets], which must be in the order capture produced them, and finds the
      *  probe. */
-    fun locate(packets: List<CapturedPacket>): Located {
+    override fun locate(packets: List<CapturedPacket>): Located {
         val (offset, peak, nextPeak) = locateSamples(
             LongArray(packets.size) { packets[it].frameNumber },
             Array(packets.size) { packets[it].opusData },
