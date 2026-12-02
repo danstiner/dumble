@@ -40,7 +40,7 @@ class LatencyCheckActivityTest {
         )
         try {
             assertTrue(out, "Status: ok" in out)
-            awaitResults(1)
+            awaitReports(1)
         } finally {
             started.waitForActivityWithTimeout(10_000)
                 ?.let { instrumentation.runOnMainSync(it::finish) }
@@ -79,8 +79,8 @@ class LatencyCheckActivityTest {
         }
     }
 
-    /** A is held inside its connect; B replaces it and C replaces B. B's and C's results are
-     *  later events on the path A's would have been logged on. */
+    /** A is held inside its connect; B replaces it and C replaces B. B's and C's reports say
+     *  their connects were refused; one from A would not, and would be logged before C's. */
     @Test fun aCheckReplacedByAnotherLogsNoResult() {
         val started = instrumentation.addMonitor(ACTIVITY, null, false)
         try {
@@ -89,10 +89,10 @@ class LatencyCheckActivityTest {
                 startCheck(server.localPort)
                 server.accept().use {
                     startCheck(9)
-                    awaitResults(1)
+                    awaitReports(1, REFUSED)
                     startCheck(9)
-                    awaitResults(2)
-                    assertEquals(2, results())
+                    awaitReports(2, REFUSED)
+                    assertEquals(2, reports())
                 }
             }
         } finally {
@@ -115,18 +115,22 @@ class LatencyCheckActivityTest {
             instrumentation.uiAutomation.executeShellCommand(command),
         ).use { it.readBytes().decodeToString() }
 
-    private fun results() = shell("logcat -d -s LatencyCheck").lines().count { "result = " in it }
+    private fun reports(marking: String = "result = ") =
+        shell("logcat -d -s LatencyCheck").lines().count { marking in it }
 
     // The timeout only catches a hang.
-    private fun awaitResults(count: Int) {
+    private fun awaitReports(count: Int, marking: String = "result = ") {
         val deadline = TimeSource.Monotonic.markNow() + 60.seconds
-        while (results() < count) {
-            check(!deadline.hasPassedNow()) { "no results line" }
+        while (reports(marking) < count) {
+            check(!deadline.hasPassedNow()) { "no report" }
             Thread.sleep(100)
         }
     }
 
     private companion object {
         val ACTIVITY: String = LatencyCheckActivity::class.java.name
+
+        /** In the reason of a check whose connect found nothing listening. */
+        const val REFUSED = "ECONNREFUSED"
     }
 }

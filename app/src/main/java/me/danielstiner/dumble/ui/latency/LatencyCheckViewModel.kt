@@ -48,7 +48,7 @@ class LatencyCheckViewModel internal constructor(
         { outcome ->
             val device = DeviceFacts(Build.MODEL, Build.VERSION.RELEASE)
             // One log entry, so `scripts/latency-check` never reads part of a report. An entry
-            // holds about 4 kB; a report is about 1 kB.
+            // holds about 4 kB; a report is under 2 kB.
             LatencyResults.text(outcome, device).also { Log.i("LatencyCheck", it) }
         },
         Dispatchers.Default,
