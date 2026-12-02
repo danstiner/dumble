@@ -29,6 +29,7 @@ import me.danielstiner.dumble.mumble.voice.latency.CheckOutcome
 import me.danielstiner.dumble.mumble.voice.latency.FakeLatencySession
 import me.danielstiner.dumble.mumble.voice.latency.FakeProbeCodec
 import me.danielstiner.dumble.mumble.voice.latency.LatencySession
+import me.danielstiner.dumble.mumble.voice.latency.ProbeExchange
 import me.danielstiner.dumble.session.ErrorKind
 import me.danielstiner.dumble.session.HostedLatencySession
 import me.danielstiner.dumble.session.LatencyHost
@@ -43,6 +44,11 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+
+private const val PROBES = ProbeExchange.PROBES
+
+/** Long enough for every probe to be sent and heard back. */
+private val RUN = ProbeExchange.start(PROBES - 1) + 5.seconds
 
 class LatencyCheckTest {
 
@@ -111,7 +117,7 @@ class LatencyCheckTest {
         rig.state.audioRoutes.value = AudioRoutes()
         advance(1.seconds)
         assertFalse(outcome.isCompleted)
-        advance(15.seconds)
+        advance(RUN)
         val measured = outcome.getCompleted() as CheckOutcome.Measured
         assertEquals(
             "read once the speaker was taken", CallVolume(2, 15), measured.measurements.callVolume,
@@ -124,7 +130,7 @@ class LatencyCheckTest {
         val outcome = rig.start()
         advance(5.seconds - 1.milliseconds)
         rig.hosted.captureOpen.value = true
-        advance(15.seconds)
+        advance(RUN)
         assertTrue(outcome.getCompleted() is CheckOutcome.Measured)
 
         val slow = mapOf<String, Pair<Duration, Rig.() -> Unit>>(
@@ -163,13 +169,13 @@ class LatencyCheckTest {
         rig.state.roundTripTime.value = 50.milliseconds
         rig.state.captureStats.value = stats
         rig.state.playoutStats.value = playout
-        advance(8.seconds)
+        advance(RUN)
 
         val measured = (outcome.getCompleted() as CheckOutcome.Measured).measurements
-        assertEquals(8, measured.probes.size)
+        assertEquals(PROBES, measured.probes.size)
         assertTrue(measured.probes.all { it.returned != null })
         val udp = VoicePath.State(onUdp = true, roundTrip = 35.milliseconds)
-        assertEquals(listOf(VoicePath.State()) + List(7) { udp }, measured.voicePaths)
+        assertEquals(listOf(VoicePath.State()) + List(PROBES - 1) { udp }, measured.voicePaths)
         assertEquals(312.seconds / 48_000, measured.codecDelay)
         assertEquals(listOf("echo canceller"), measured.effects)
         assertTrue(measured.effectsAllOff)
@@ -178,7 +184,7 @@ class LatencyCheckTest {
         assertEquals(stats, measured.captureStats)
         assertEquals(playout, measured.playoutStats)
         assertEquals(
-            listOf(false, true, false, false, false, false, false, false),
+            listOf(false, true) + List(PROBES - 2) { false },
             measured.probes.map { it.heard != null },
         )
     }
@@ -255,7 +261,7 @@ class LatencyCheckTest {
             )
             advance(1.seconds)
             ending.atOneSecond(rig, outcome)
-            advance(20.seconds)
+            advance(RUN)
 
             val actual = if (outcome.isCancelled) {
                 "cancelled"
@@ -281,7 +287,7 @@ class LatencyCheckTest {
         val onMain = ThreadLocal.withInitial { false }
         val rig = Rig(this, onMain)
         val outcome = rig.start(main = onMain.asContextElement(true))
-        advance(20.seconds)
+        advance(RUN)
 
         assertTrue(outcome.getCompleted() is CheckOutcome.Measured)
         assertEquals(listOf(true), rig.host.connectsOnMain)
