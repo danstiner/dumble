@@ -38,6 +38,10 @@ add_library(dumble SHARED
     android/local_network_jni.cpp
     android/playout_jni.cpp)
 target_include_directories(dumble PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# The latency check's search for its probes, optimised in a debug build too: at -O0 a
+# twenty-probe check reported about 10 s later (measured), out of the 90 s the script waits.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/core/LatencyProbe.cpp
+    PROPERTIES COMPILE_OPTIONS $<$<CONFIG:Debug>:-O2>)
 target_link_libraries(dumble opus oboe::oboe log android)
 target_compile_options(dumble PRIVATE -Wall -Wextra -Werror)
 set(DUMBLE_VERSION_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/dumble.map)
