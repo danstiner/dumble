@@ -81,7 +81,7 @@ class LatencyCheckActivityTest {
 
     /** A is held inside its connect; B replaces it and C replaces B. B's and C's results are
      *  later events on the path A's would have been logged on. */
-    @Test fun aCheckReplacedByAnotherWritesNoResult() {
+    @Test fun aCheckReplacedByAnotherLogsNoResult() {
         val started = instrumentation.addMonitor(ACTIVITY, null, false)
         try {
             ServerSocket(0).use { server ->
@@ -115,7 +115,7 @@ class LatencyCheckActivityTest {
             instrumentation.uiAutomation.executeShellCommand(command),
         ).use { it.readBytes().decodeToString() }
 
-    private fun results() = shell("logcat -d -s LatencyCheck").lines().count { "results:" in it }
+    private fun results() = shell("logcat -d -s LatencyCheck").lines().count { "result = " in it }
 
     // The timeout only catches a hang.
     private fun awaitResults(count: Int) {
