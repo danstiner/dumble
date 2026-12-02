@@ -9,8 +9,9 @@ namespace dumble::latency {
 
 namespace {
 
-// 10 s, past any check. The frame numbers size the timeline, and a stray one would ask for an
-// allocation whose failure ends the app through JNI, or for a search that takes seconds.
+// 10 s, past any probe's slice of capture. The frame numbers size the timeline, and a stray
+// one would ask for an allocation whose failure ends the app through JNI, or for a search that
+// takes seconds.
 constexpr uint64_t kMaxSpanFrames = 1000;
 
 // The probe's place in `packets` as decoded, the codec's delay still in it.
