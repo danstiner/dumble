@@ -86,6 +86,15 @@ class AndroidVoiceCall(
         main.post { if (live != null) route(routeId) }
     }
 
+    override fun resetRoute() {
+        main.post {
+            live?.let {
+                routed = false
+                reconcile(it)
+            }
+        }
+    }
+
     /**
      * A start while live supersedes: listeners and whatever mode and route were taken carry over,
      * so a headset's call link is not closed only to be reopened.

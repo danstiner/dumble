@@ -30,6 +30,8 @@ class LatencyCheckViewModelTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private class Rig(dispatcher: CoroutineDispatcher) {
+        /** Runs after the answer, before the run returns. */
+        var afterAnswer = {}
         val runs = mutableListOf<Pair<MumbleEndpoint, String>>()
         val ranOn = mutableListOf<ContinuationInterceptor?>()
         val reported = mutableListOf<CheckOutcome>()
@@ -39,7 +41,7 @@ class LatencyCheckViewModelTest {
                 runs += endpoint to fingerprint
                 ranOn += coroutineContext[ContinuationInterceptor]
                 progress("halfway")
-                answer.await()
+                answer.await().also { afterAnswer() }
             },
             report = { reported += it; "report ${reported.size}" },
             dispatcher = dispatcher,
@@ -75,6 +77,16 @@ class LatencyCheckViewModelTest {
         runCurrent()
         assertEquals(emptyList<CheckOutcome>(), rig.reported)
         assertEquals(LatencyCheckState.Running("halfway"), rig.vm.state.value)
+    }
+
+    @Test fun aCheckCancelledAsItsRunReturnsReportsNothing() = runTest(dispatcher) {
+        val rig = Rig(background)
+        rig.afterAnswer = { rig.vm.cancel() }
+        rig.vm.start("127.0.0.1", 9, "ab")
+        runCurrent()
+        rig.answer.complete(CheckOutcome.Failed("late"))
+        runCurrent()
+        assertEquals(emptyList<CheckOutcome>(), rig.reported)
     }
 
     @Test fun missingOrBadExtrasAreRefusedWithTheReasonAndNothingRuns() = runTest(dispatcher) {

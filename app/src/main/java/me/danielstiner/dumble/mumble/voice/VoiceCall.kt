@@ -35,6 +35,13 @@ interface VoiceCall {
      * here assumes it happened.
      */
     fun requestRoute(routeId: String)
+
+    /**
+     * Drops the requested route and takes the one a fresh call would pick, if it would pick
+     * one. For a latency check, whose speaker must not carry over to a user's call that
+     * superseded the check's. Ignored with no call live.
+     */
+    fun resetRoute()
 }
 
 /** The constructor default the tests use; every build uses [AndroidVoiceCall]. */
@@ -46,4 +53,5 @@ object NoVoiceCall : VoiceCall {
         onRoutes: (AudioRoutes) -> Unit,
     ): () -> Unit = {}
     override fun requestRoute(routeId: String) = Unit
+    override fun resetRoute() = Unit
 }

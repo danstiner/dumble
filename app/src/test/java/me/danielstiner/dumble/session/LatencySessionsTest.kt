@@ -230,10 +230,22 @@ class LatencySessionsTest {
         assertFalse(check.captureOpen.value)
         assertTrue(setup.call.hasLiveCall)
         assertEquals(0, setup.call.ends)
+        assertEquals(1, setup.call.routeResets)
 
         check.requestCapture()
         settle()
         assertEquals(1, handles.size)
+    }
+
+    @Test fun aChecksRouteRequestReachesTheCallOnlyUntilItsEnd() = deterministic {
+        val setup = setup()
+        val check = connectCheck(checks(setup))
+        check.requestAudioRoute("3")
+        assertEquals(listOf("3"), setup.call.routeRequests)
+        check.end()
+        setup.call.start(9, endpoint, onHeld = {}, onRoutes = {})
+        check.requestAudioRoute("3")
+        assertEquals(listOf("3"), setup.call.routeRequests)
     }
 
     @Test fun aFinishedChecksWatchStops() = deterministic {
