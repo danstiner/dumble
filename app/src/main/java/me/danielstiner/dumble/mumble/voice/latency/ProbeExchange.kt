@@ -27,7 +27,7 @@ data class Heard(val at: ComparableTimeMark?, val peak: Double, val nextPeak: Do
 data class Probe(val sent: ComparableTimeMark, val returned: ArrivedPacket?, val heard: Heard?)
 
 /**
- * The probe's trip on a check's session: a warm spurt and then eight probe spurts go to the
+ * The probe's trip on a check's session: a warm spurt and then [PROBES] probe spurts go to the
  * server's loopback, the return plays through the speaker, and what capture hears after each
  * is searched for the probe.
  *
@@ -159,7 +159,7 @@ internal class ProbeExchange(
         return carrier.at + offset - FRAME * (carrier.frameNumber - first).toInt()
     }
 
-    private companion object {
+    internal companion object {
         /** The unit Mumble's `frame_number` counts in. */
         val FRAME = 10.milliseconds
 
@@ -171,7 +171,7 @@ internal class ProbeExchange(
         val RETURN_TIMEOUT = 2.seconds
         val LISTEN_AFTER_RETURN = 1.seconds
 
-        const val PROBES = 8
+        const val PROBES = 20
         val PROBE_EVERY = 1.5.seconds
 
         /** Probe spurt [n]'s start since the run's epoch. */
