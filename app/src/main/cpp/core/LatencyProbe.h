@@ -6,8 +6,8 @@
 namespace dumble::latency {
 
 /** How many times the best match must stand above the next one more than 5 ms away. Through
- *  Opus in white noise it passes down to -14 dB and fails from -17 dB; a phone whose echo
- *  canceller stayed on measured 2.8x, and good matches through a phone's speaker 8x. */
+ *  Opus in white noise it passes down to -14 dB and fails from -17 dB. On a phone, matches
+ *  measured about 11x through the speaker, and under 2x with the echo canceller left on. */
 constexpr float kFoundRatio = 5.0f;
 /** Only for silence, where nothing competes: a muted microphone's zeros, or a lone click, which
  *  correlates near 0.01. Any match the ratio accepts in noise peaks well above it (0.17 at
