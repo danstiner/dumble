@@ -62,8 +62,8 @@ class LatencyCheckViewModel internal constructor(
     fun start(host: String?, port: Int?, fingerprint: String?) {
         _state.value = LatencyCheckState.Running("starting")
         job = viewModelScope.launch {
-            val text = withContext(dispatcher) { report(check(host, port, fingerprint)) }
-            _state.value = LatencyCheckState.Done(text)
+            val outcome = withContext(dispatcher) { check(host, port, fingerprint) }
+            _state.value = LatencyCheckState.Done(report(outcome))
         }
     }
 

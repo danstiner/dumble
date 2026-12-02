@@ -27,7 +27,9 @@ import kotlin.time.TimeSource
 internal interface LatencyHost {
     /** Null, with nothing built, unless the app is idle or showing an error. Ends an earlier
      *  check's session first. A user's session starting ends the new check, which can happen
-     *  before this returns. */
+     *  before this returns. Call it on the main thread, as a user's connect is, so the two
+     *  cannot interleave. The connect after a trust prompt runs elsewhere, and a check is refused
+     *  during the prompt. */
     fun connect(
         endpoint: MumbleEndpoint, username: String, pins: PinStore,
         captured: (CapturedPacket) -> Unit, arrived: (ArrivedPacket) -> Unit,
@@ -111,6 +113,9 @@ internal class LatencySessions(
         /** The connection the first inject went to; a reconnect makes a new one. */
         private var injectsTo: Connection? = null
 
+        /** Set by the first [end], under the publisher's lock. */
+        private var over = false
+
         /** Ends the check when the app's status leaves idle or error. Lazy so it cannot end the
          *  check before this field is set; [end] cancels it. */
         private val watch = scope.launch(start = CoroutineStart.LAZY) {
@@ -138,13 +143,23 @@ internal class LatencySessions(
             return connection.sendVoice(packet)
         }
 
-        override fun requestAudioRoute(routeId: String) = parts.call.requestRoute(routeId)
+        override fun requestAudioRoute(routeId: String) = synchronized(publisher.lock) {
+            // After the end the request would move a user's call.
+            if (!over) parts.call.requestRoute(routeId)
+        }
 
         override fun end() {
             watch.cancel()
             val ended = synchronized(publisher.lock) {
                 publisher.close()
-                session.end(superseded = false).also { if (it) state.reset(SessionStatus.Idle) }
+                val ended = session.end(superseded = false)
+                if (ended) state.reset(SessionStatus.Idle)
+                if (!over) {
+                    over = true
+                    // A user's call that superseded this check's keeps the speaker the check took.
+                    parts.call.resetRoute()
+                }
+                ended
             }
             if (ended) session.close()
         }
@@ -207,7 +222,9 @@ internal class LatencySessions(
             done = true
             open.value = false
             try {
-                effects.value?.restore()
+                if (effects.value?.restore() == false) {
+                    Log.w(TAG, "a capture effect may be left off")
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "capture effects failed to restore", t)
             }

@@ -19,6 +19,8 @@ class FakeVoiceCall : VoiceCall {
     var ends = 0; private set
     /** routeId per requestRoute(), in order — so a test can assert which route was asked for. */
     val routeRequests = CopyOnWriteArrayList<String>()
+    /** resetRoute() calls with a call live. */
+    var routeResets = 0; private set
 
     private val lock = Any()
     private var liveId = NO_CALL
@@ -67,6 +69,10 @@ class FakeVoiceCall : VoiceCall {
     // the platform confirms through onRoutes, so a test drives that itself via emitRoutes().
     override fun requestRoute(routeId: String): Unit = synchronized(lock) {
         if (liveId != NO_CALL) routeRequests += routeId
+    }
+
+    override fun resetRoute(): Unit = synchronized(lock) {
+        if (liveId != NO_CALL) routeResets++
     }
 
     /** Deliver a route update to a specific call, live or not — same reason as [holdFor]. */

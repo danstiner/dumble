@@ -171,6 +171,16 @@ class AndroidVoiceCallTest {
         assertEquals("3", routes[2]?.current?.id)
     }
 
+    @Test fun resetRouteDropsTheSpeakerAFreshStartWouldNotTake() {
+        start(1)
+        pick("3")
+        start(2)
+        call.resetRoute()
+        idle()
+        assertEquals(earpiece.id, audio.communicationDevice?.id)
+        assertEquals("2", routes[2]?.current?.id)
+    }
+
     @Test fun routeLandsBeforeMode() {
         shadow.addAvailableCommunicationDevice(headset, false)
         var deviceWhenModeChanged: Int? = null

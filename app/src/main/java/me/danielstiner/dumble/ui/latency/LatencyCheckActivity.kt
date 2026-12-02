@@ -12,8 +12,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import me.danielstiner.dumble.ui.theme.DumbleTheme
 
-/** Runs one latency check on the extras it was started with and shows the result. Only adb can
- *  start it: see the manifest. Back closes the page and cancels a check still running. */
+/** Runs one latency check on the extras it was started with and shows the result. Only adb, or
+ *  an app holding the DUMP permission, can start it: see the manifest. Back closes the page and
+ *  cancels a check still running. */
 @AndroidEntryPoint
 class LatencyCheckActivity : ComponentActivity() {
     private val check: LatencyCheckViewModel by viewModels()

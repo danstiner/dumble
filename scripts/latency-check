@@ -59,13 +59,16 @@ name=dumble-latency
 # Not Murmur's 64738: the developer's own server, or an adb reverse of theirs, may hold that port.
 port=64739
 reversed=0
+container=
 cleanup() {
-  docker rm -f "$name" >/dev/null 2>&1 || true
+  if [ -n "$container" ]; then
+    docker rm -f "$container" >/dev/null 2>&1 || true
+  fi
   if [ "$reversed" = 1 ]; then
     adb reverse --remove "tcp:$port" >/dev/null 2>&1 || true
   fi
 }
-# Before the trap: another run's container is not ours to remove.
+# Cleanup removes only the container this run started: one found here is another run's.
 [ -z "$(docker ps -aq -f "name=^$name\$")" ] \
   || die "container $name exists: another check is running, or one was killed (docker rm -f $name)"
 trap cleanup EXIT
@@ -118,8 +121,8 @@ case "$transport" in
 esac
 
 # autobanAttempts=0 as in ci.yml: Murmur bans an address after 10 connections in 120 s.
-docker run -d --rm --name "$name" -e MUMBLE_CONFIG_autobanAttempts=0 "${publish[@]}" \
-  mumblevoip/mumble-server:latest >/dev/null
+container=$(docker run -d --rm --name "$name" -e MUMBLE_CONFIG_autobanAttempts=0 "${publish[@]}" \
+  mumblevoip/mumble-server:latest)
 
 # Docker Desktop's proxy accepts on the host port before Murmur listens, so read the log.
 ready=0
