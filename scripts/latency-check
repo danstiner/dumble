@@ -160,18 +160,19 @@ adb shell am start --activity-clear-task \
   -n "$package/$activity" \
   --es host "$host" --ei port "$port" --es fingerprint "$fingerprint" >&2
 
-# The check runs about 32 s after it connects: twenty probes. The page logs its report as one
-# entry whose first row is result. A replaced page logs nothing, so the last report since the
-# launch is this check's.
+# The check runs about 32 s after it connects: twenty probes. Then it searches capture for them:
+# a debug build's report came 48 s after the launch (measured), and a slower device needs more.
+# The page logs its report as one entry whose first row is result. A replaced page logs nothing,
+# so the last report since the launch is this check's.
 results=
-for _ in $(seq 90); do
+for _ in $(seq 120); do
   results=$(adb shell "logcat -d -T '$since' -s LatencyCheck:I -v raw" | tr -d '\r' \
     | awk '/^result = /{report=""; found=1} found{report=report $0 "\n"} END{printf "%s", report}')
   [ -z "$results" ] || break
   sleep 1
 done
 if [ -z "$results" ]; then
-  die "no results in 90 s; did the app crash or leave the screen? Try: adb logcat -d -b crash"
+  die "no results in 120 s; did the app crash or leave the screen? Try: adb logcat -d -b crash"
 fi
 
 printf '%s\n' "$results"

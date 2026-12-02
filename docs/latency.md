@@ -4,7 +4,7 @@
 Murmur in Docker, points the device at it, launches the check, prints its report from logcat and
 removes the container. Needs adb, Docker and openssl. Exit 0 only for `result = ok`, 1 for any
 other result, 2 when the check could not run (no device, not installed, no latency check in the
-install, no results in 90 s).
+install, no results in 120 s).
 
 ```
 scripts/latency-check [--usb | --lan [--tcp]] [--host <address>] [-s <serial>] [--package <id>]
