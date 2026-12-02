@@ -39,8 +39,10 @@ data class Probe(val sent: ComparableTimeMark, val returned: ArrivedPacket?, val
  *
  * Capture's gate opens with the first probe spurt and closes 1 s after the last spurt's last
  * packet returns, 2 s after that packet was due at the latest. Capture is cut into one slice per
- * probe, from its t0 to the next probe's and for the last to the gate's close, so a probe heard
- * more than [PROBE_EVERY] after it was sent is taken for the next probe.
+ * probe, from its t0 to the next probe's and for the last to the gate's close. A probe heard
+ * more than [PROBE_EVERY] less the chirp's 250 ms after its t0 has its chirp cut off at the
+ * slice's end and may go undetected. Past [PROBE_EVERY] it falls in the next probe's slice:
+ * beside that probe's own chirp the search rejects both, and alone it is taken for that probe.
  *
  * Made before the session, whose connect call takes [onCaptured] and [onArrived] as the check's
  * callbacks.

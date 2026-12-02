@@ -108,6 +108,9 @@ class LatencyResultsTest {
                 probes.sent = 8
                 probes.returned = 8
                 probes.detected = 6
+                end_to_end = 237.50
+                end_to_end.min = 180.00
+                end_to_end.max = 400.00
                 network.round_trip = 97.50
                 network.round_trip.min = 80.00
                 network.round_trip.max = 200.00
@@ -122,7 +125,6 @@ class LatencyResultsTest {
                 loop.phone_less_jitter_buffer.min = 30.00
                 loop.phone_less_jitter_buffer.max = 280.00
                 receive.gate.last_probe = 15.00
-                receive.shrunk_packets.last_probe = 1
                 receive.catch_up_packets.last_probe = 2
                 receive.codec_delay = 6.50
                 receive.audio_output = 25.00
