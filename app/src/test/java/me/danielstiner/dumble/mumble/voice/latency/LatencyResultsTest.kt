@@ -24,11 +24,15 @@ class LatencyResultsTest {
         droppedFrames = 0, inputLatencyMillis = inputLatency,
     )
 
-    private fun playout(latency: Double? = 25.0) = PlayoutStats(
+    private fun playout(
+        latency: Double? = 25.0,
+        // Our session is 1; session 2 is another speaker's.
+        targets: Map<Int, Int> = mapOf(1 to 720, 2 to 4800),
+    ) = PlayoutStats(
         latencyMs = latency, underruns = 0, concealedGaps = 0, droppedPackets = 0,
         shrunkPackets = 1, catchUpPackets = 2, contendedFills = 0, fillMicrosMax = 0,
         fillMicrosMean = 0, lostSamples = 0, outOfOrderPackets = 0,
-        bufferedSamples = emptyMap(), targetSamples = emptyMap(),
+        bufferedSamples = emptyMap(), targetSamples = targets,
     )
 
     /** Probe [i], 1.5 s after the one before: returned after [roundTrip] ms, [jitter] ms of
@@ -117,6 +121,7 @@ class LatencyResultsTest {
                 loop.phone_less_jitter_buffer = 90.00
                 loop.phone_less_jitter_buffer.min = 30.00
                 loop.phone_less_jitter_buffer.max = 280.00
+                receive.gate.last_probe = 15.00
                 receive.shrunk_packets.last_probe = 1
                 receive.catch_up_packets.last_probe = 2
                 receive.codec_delay = 6.50
@@ -247,6 +252,11 @@ class LatencyResultsTest {
             assertEquals("100.00", rows["loop.phone"])
             assertFalse(rows.keys.any { it.startsWith("unaccounted") })
         }
+    }
+
+    @Test fun theGateRowIsLeftOutWithoutOurSessionsTarget() {
+        val others = measured(playoutStats = playout(targets = mapOf(2 to 4800)))
+        assertFalse("receive.gate.last_probe" in rows(others))
     }
 
     @Test fun refusedAndFailedPrintTheirReasonAndTheDeviceOnly() {
