@@ -113,6 +113,13 @@ object LatencyResults {
         stat("loop.phone", detected.map { it.loop!! })
         stat("receive.jitter_buffer", readings.map { it.jitter })
         stat("loop.phone_less_jitter_buffer", detected.map { it.loop!! - it.jitter })
+        // The depth a spurt waits for before it plays: context for the jitter-buffer rows, and no
+        // other row subtracts it. From the stats published as the last probe's spurt ended.
+        val ours = m.probes.firstNotNullOfOrNull { it.returned }?.session
+        row(
+            "receive.gate.last_probe",
+            m.playoutStats?.targetSamples?.get(ours)?.toLong()?.sampleDuration()?.ms(),
+        )
         // The counts restart with each spurt, so these are the last probe's. Above zero, playout
         // dropped audio to catch up and that probe's onset may have waited less than its
         // jitter-buffer figure says.
