@@ -51,8 +51,8 @@ mono 16-bit PCM throughout, counted in 10 ms frames and sent as 20 ms Opus packe
 `AppState` interface. It publishes one `status` flow and opens a `Session` per `connect()`, which
 runs the TLS connect, the connection state machine and the reconnects. One session is live at a
 time. It owns its playout and the platform call it started; capture is shared by every session.
-The latency check ([latency.md](latency.md)) runs on a session of its own, which
-`LatencySessions` builds from the app's `SessionParts` while the app is idle; a user's session
+The latency check ([latency.md](latency.md)) runs on a session of its own, which `LatencySessions`
+builds from the app's `SessionParts` while the app is idle or showing an error; a user's session
 starting ends it.
 
 **Audio** ([capture.md](capture.md), [playout.md](playout.md)). Capture and playout are separate

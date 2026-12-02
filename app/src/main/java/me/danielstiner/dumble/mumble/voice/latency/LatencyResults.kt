@@ -108,22 +108,23 @@ object LatencyResults {
         row("probes.sent", m.probes.size)
         row("probes.returned", readings.size)
         row("probes.detected", detected.size)
+        // t2 − t0.
+        stat("end_to_end", detected.map { it.roundTrip + it.loop!! })
         stat("network.round_trip", readings.map { it.roundTrip })
         row("network.ping", (if (path.onUdp) path.roundTrip else m.roundTripTime)?.ms())
         stat("loop.phone", detected.map { it.loop!! })
         stat("receive.jitter_buffer", readings.map { it.jitter })
         stat("loop.phone_less_jitter_buffer", detected.map { it.loop!! - it.jitter })
         // The depth a spurt waits for before it plays: context for the jitter-buffer rows, and no
-        // other row subtracts it. From the stats published as the last probe's spurt ended.
+        // other row subtracts it. From the stats published as the last played spurt ended.
         val ours = m.probes.firstNotNullOfOrNull { it.returned }?.session
         row(
             "receive.gate.last_probe",
             m.playoutStats?.targetSamples?.get(ours)?.toLong()?.sampleDuration()?.ms(),
         )
-        // The counts restart with each spurt, so these are the last probe's. Above zero, playout
-        // dropped audio to catch up and that probe's onset may have waited less than its
+        // The count restarts with each spurt, so this is the last played spurt's. Above zero,
+        // playout dropped audio to catch up and that probe's onset may have waited less than its
         // jitter-buffer figure says.
-        row("receive.shrunk_packets.last_probe", m.playoutStats?.shrunkPackets)
         row("receive.catch_up_packets.last_probe", m.playoutStats?.catchUpPackets)
         row("receive.codec_delay", codec.ms())
         row("receive.audio_output", output?.ms())
