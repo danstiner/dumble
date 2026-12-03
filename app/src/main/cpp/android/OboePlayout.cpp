@@ -1,4 +1,5 @@
 #include "android/OboePlayout.h"
+#include <android/api-level.h>
 #include <android/log.h>
 #include "core/CaptureConstants.h"
 
@@ -9,6 +10,17 @@ namespace dumble {
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr auto kOpenRetryInterval = std::chrono::seconds(1);
+
+// In a call, signalling usage follows the call volume and the picked route as voice usage does,
+// but stays off the platform's voice-call output: measured about 55 ms less delay, audio to
+// 18 kHz where that output stops at 14 kHz, and the same echo cancellation. Through Android 15
+// the platform attenuates it on a Bluetooth call headset, where it leaves voice at full level
+// for the headset to set, so there the stream keeps voice usage.
+oboe::Usage playoutUsage() {
+    return android_get_device_api_level() > __ANDROID_API_V__
+               ? oboe::Usage::VoiceCommunicationSignalling
+               : oboe::Usage::VoiceCommunication;
+}
 }  // namespace
 
 OboePlayout::OboePlayout(playout::PlayoutEngine& engine)
@@ -25,9 +37,7 @@ oboe::Result OboePlayout::open() {
         ->setFormat(oboe::AudioFormat::I16)
         ->setSampleRate(kSampleRate)
         ->setChannelCount(kChannels)
-        // The voice-call output route, which is what pairs with capture's VoiceCommunication
-        // preset for the platform echo canceller.
-        ->setUsage(oboe::Usage::VoiceCommunication)
+        ->setUsage(playoutUsage())
         ->setContentType(oboe::ContentType::Speech)
         ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
         ->setDataCallback(callbacks_)
