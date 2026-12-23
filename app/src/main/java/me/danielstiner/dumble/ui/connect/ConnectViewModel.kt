@@ -56,6 +56,8 @@ enum class Route { Main, Settings, About }
 
 data class ConnectUiState(
     val draft: ServerProfile = ServerProfile("", MumbleEndpoint.DEFAULT_PORT, ""),
+    /** The server last connected to, for the call's title: [draft] can be edited while connecting. */
+    val server: String = "",
     val portText: String = "",
     val password: String = "",
     val portError: String? = null,
@@ -242,7 +244,12 @@ class ConnectViewModel internal constructor(
     init {
         viewModelScope.launch {
             configStore.lastUsed()?.let { p ->
-                form.value = form.value.copy(draft = p, portText = p.port.toString())
+                form.value = form.value.copy(
+                    draft = p, portText = p.port.toString(),
+                    // The saved profile is the last one connected, so it titles a call this
+                    // view model did not start.
+                    server = runCatching { p.endpoint.label }.getOrDefault(""),
+                )
             }
             val mode = configStore.transmitMode()
             form.value = form.value.copy(transmitMode = mode)
@@ -308,7 +315,9 @@ class ConnectViewModel internal constructor(
                     form.value = f.copy(draft = profile, portError = null, hostError = e.message ?: "invalid server address")
                     return
                 }
-                form.value = f.copy(draft = profile, portError = null, hostError = null)
+                form.value = f.copy(
+                    draft = profile, portError = null, hostError = null, server = endpoint.label,
+                )
                 viewModelScope.launch { configStore.saveLastUsed(profile) }
                 appState.connect(endpoint, profile.username, f.password.ifBlank { null })
                 // Only after connect() has replaced the status: any sooner, the old block would be
@@ -327,6 +336,9 @@ class ConnectViewModel internal constructor(
     fun onMicrophonePermissionResult(granted: Boolean) {
         form.value = form.value.copy(microphoneGranted = granted)
     }
+
+    /** A grant or revocation made in Settings comes with no callback, so every return re-reads it. */
+    fun onResume() { form.value = form.value.copy(microphoneGranted = microphoneHeld()) }
 
     /**
      * The connected screen is up and the microphone is ours. Separate from the permission result

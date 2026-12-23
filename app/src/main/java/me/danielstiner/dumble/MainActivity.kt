@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import me.danielstiner.dumble.mumble.voice.PlayoutDelay
@@ -42,6 +43,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun DumbleAppContent(vm: ConnectViewModel = hiltViewModel()) {
     val state by vm.uiState.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(vm) {
+        vm.onResume()
+        onPauseOrDispose {}
+    }
     // No Scaffold here. Every screen owns one, and a Scaffold whose content is another Scaffold
     // applies the system-bar insets twice — the inner screen's top bar then sits a status bar below
     // where it belongs, and its bottom bar floats above the navigation bar.
@@ -85,9 +90,7 @@ private fun DumbleAppContent(vm: ConnectViewModel = hiltViewModel()) {
                     onBack = vm::closeChat,
                     modifier = m,
                 ) else ConnectedScreen(
-                    // Empty until the saved profile loads, which a recreated activity can render
-                    // mid-call.
-                    server = runCatching { state.draft.endpoint.label }.getOrDefault(""),
+                    server = state.server,
                     sessionId = mySession,
                     reconnecting = state.status is SessionStatus.Reconnecting,
                     connectedSince = state.connectedSince,
