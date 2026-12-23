@@ -383,7 +383,6 @@ internal class Session(
             publishFromConnection(connection, into, from.value)
             connection.scope.launch { from.collect { publishFromConnection(connection, into, it) } }
         }
-        republish(connection.serverVersion, state.serverVersion)
         republish(connection.roundTripTime, state.roundTripTime)
         republish(connection.voicePath, state.voicePath)
         republish(connection.lastServerReplyAt, state.lastServerReplyAt)

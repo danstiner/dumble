@@ -43,6 +43,7 @@ object MumbleModule {
     fun provideClientIdentityStore(@ApplicationContext context: Context): ClientIdentityStore =
         FileClientIdentityStore(File(context.filesDir, IDENTITY_FILE))
 
+    /** Renaming this orphans the saved profile and transmit mode. */
     const val SERVER_CONFIG_NAME = "server_config"
 
     @Provides

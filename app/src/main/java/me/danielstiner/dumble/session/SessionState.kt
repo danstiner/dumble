@@ -5,7 +5,6 @@ import me.danielstiner.dumble.mumble.channeltree.ChannelTree
 import me.danielstiner.dumble.mumble.chat.ChatMessage
 import me.danielstiner.dumble.mumble.net.VoicePath
 import me.danielstiner.dumble.mumble.protocol.DeafenState
-import me.danielstiner.dumble.mumble.protocol.ServerVersion
 import me.danielstiner.dumble.mumble.protocol.UserStats
 import me.danielstiner.dumble.mumble.voice.AudioRoutes
 import me.danielstiner.dumble.mumble.voice.CaptureStats
@@ -16,7 +15,6 @@ import kotlin.time.Duration
 /** Everything a session publishes about itself: the flows [AppState] exposes. */
 internal class SessionState {
     val status = MutableStateFlow<SessionStatus>(SessionStatus.Idle)
-    val serverVersion = MutableStateFlow<ServerVersion?>(null)
     val roundTripTime = MutableStateFlow<Duration?>(null)
     val voicePath = MutableStateFlow(VoicePath.State())
     val lastServerReplyAt = MutableStateFlow<ComparableTimeMark?>(null)
@@ -35,7 +33,6 @@ internal class SessionState {
      *  renders with the last session's data. Caller holds the lock its publishers share. */
     fun reset(status: SessionStatus) {
         this.status.value = status
-        serverVersion.value = null
         roundTripTime.value = null
         lastServerReplyAt.value = null
         voicePath.value = VoicePath.State()

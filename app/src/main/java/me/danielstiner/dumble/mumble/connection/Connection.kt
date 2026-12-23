@@ -16,7 +16,6 @@ import me.danielstiner.dumble.mumble.proto.MumbleUdpProtos
 import me.danielstiner.dumble.mumble.protocol.ConnectionState
 import me.danielstiner.dumble.mumble.protocol.ConnectionStateMachine
 import me.danielstiner.dumble.mumble.protocol.DeafenState
-import me.danielstiner.dumble.mumble.protocol.ServerVersion
 import me.danielstiner.dumble.mumble.protocol.TcpFrame
 import me.danielstiner.dumble.mumble.protocol.TcpMessageType
 import me.danielstiner.dumble.mumble.protocol.UserStats
@@ -95,7 +94,6 @@ internal class Connection(
 
     val state: StateFlow<ConnectionState> get() = stateMachine.state
     val sync: ConnectionStateMachine.Sync? get() = stateMachine.sync
-    val serverVersion: StateFlow<ServerVersion?> get() = stateMachine.serverVersion
     val roundTripTime: StateFlow<Duration?> get() = stateMachine.roundTripTime
     val voicePath: StateFlow<VoicePath.State> get() = path.state
     val lastServerReplyAt: StateFlow<ComparableTimeMark?> get() = stateMachine.lastServerReplyAt

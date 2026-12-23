@@ -54,9 +54,6 @@ class ConnectionStateMachine(
     private val _roundTripTime = MutableStateFlow<Duration?>(null)
     val roundTripTime: StateFlow<Duration?> = _roundTripTime.asStateFlow()
 
-    private val _serverVersion = MutableStateFlow<ServerVersion?>(null)
-    val serverVersion: StateFlow<ServerVersion?> = _serverVersion.asStateFlow()
-
     // Only ever written from onFrame, the transport's single reader coroutine, so a plain
     // read-modify-write assignment is race-free — unlike _state, which the deadline coroutine
     // also writes.
@@ -268,8 +265,6 @@ class ConnectionStateMachine(
             }
             TcpMessageType.Version -> {
                 val version = ServerVersion.from(MumbleProtos.Version.parseFrom(frame.payload))
-                // Publish before any rejection so the UI can name the version it refused.
-                _serverVersion.value = version
                 // Protobuf UDP audio is a 1.5 format: a 1.4 server parses our 0x00-prefixed
                 // payload as malformed legacy CELT-alpha and silently drops every frame. Voice
                 // is the point of connecting, so refuse rather than connect without it.
