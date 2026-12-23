@@ -34,33 +34,26 @@ class FakeAppState : AppState {
     override val audioRoutes = MutableStateFlow(AudioRoutes())
 
     var connectCalls = 0; private set
-    var lastEndpoint: MumbleEndpoint? = null; private set
-    var trustCalls = 0; private set
-    var cancelCalls = 0; private set
-    var disconnectCalls = 0; private set
     val sentTexts = mutableListOf<String>()
     var sendResult = true
     var requestCaptureCalls = 0; private set
-    val transmitting = mutableListOf<Boolean>()
     val selfDeaf = mutableListOf<Boolean>()
     val muted = mutableListOf<Boolean>()
     val transmitModes = mutableListOf<TransmitMode>()
-    val routeRequests = mutableListOf<String>()
-    val userStatsRequests = mutableListOf<Int>()
 
     var onConnect: () -> Unit = {}
     override fun connect(endpoint: MumbleEndpoint, username: String, password: String?) {
-        connectCalls++; lastEndpoint = endpoint
+        connectCalls++
         onConnect()
     }
-    override fun trustAndConnect() { trustCalls++ }
-    override fun cancelTrust() { cancelCalls++ }
-    override fun disconnect() { disconnectCalls++ }
+    override fun trustAndConnect() {}
+    override fun cancelTrust() {}
+    override fun disconnect() {}
     override fun sendText(text: String): Boolean { sentTexts += text; return sendResult }
 
     override val selfState = MutableStateFlow(DeafenState())
     override fun requestCapture() { requestCaptureCalls++ }
-    override fun setTransmitting(on: Boolean) { transmitting += on }
+    override fun setTransmitting(on: Boolean) {}
 
     override fun setSelfDeaf(on: Boolean) {
         selfDeaf += on
@@ -74,9 +67,9 @@ class FakeAppState : AppState {
 
     override fun setTransmitMode(mode: TransmitMode) { transmitModes += mode }
 
-    override fun requestAudioRoute(routeId: String) { routeRequests += routeId }
+    override fun requestAudioRoute(routeId: String) {}
 
-    override fun requestUserStats(session: Int) { userStatsRequests += session }
+    override fun requestUserStats(session: Int) {}
 
     fun emitConnected(sessionId: Int, since: ComparableTimeMark = SINCE) {
         status.value = SessionStatus.Connected(since, sessionId)
