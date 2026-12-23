@@ -207,18 +207,28 @@ carrying into the higher bytes. Only the low byte is sent, so the receiver rebui
 fifteen from the counter it holds and must choose among 256 candidates. That choice is local to
 the receiver: nothing on the wire records it.
 
-This client guesses the candidate nearest the highest counter it has accepted: 128 behind to 127
-ahead. There is only one guess, so an attacker can never force a second decrypt.
+This client guesses the one candidate from 63 behind the highest counter it has accepted to 192
+ahead of it. There is only one guess, so an attacker can never force a second decrypt.
 
-- **Up to 127 ahead** is decrypted, so 126 packets lost in a row are ridden out: 2.5 s of one
-  talker at 50 packets a second.
 - **Up to 63 behind** is decrypted unless already accepted. That is as far back as the replay
   bitmap records, and 1.26 s of reordering, far more than networks produce.
-- **Further behind** is refused without decrypting.
+- **Up to 192 ahead** is decrypted, so 191 packets lost in a row are ridden out: 3.8 s of one
+  talker at 50 packets a second.
 
-A sender more than 127 ahead is guessed wrong, so the stream needs a resync.
+No byte is read as further behind. Such a counter could never be accepted, because the bitmap no
+longer records whether it already was, so guessing it would only spend one of the 256 values on a
+packet bound to be refused. IPsec rebuilds the half of an extended sequence number it does not
+send by the same rule (RFC 4303 appendix A2.2): inside the replay window, or else ahead of it.
 
-Upstream accepts 29 behind and 127 ahead, plus 128 ahead when the byte has not wrapped.
+A sender more than 192 ahead is guessed wrong, so the stream needs a resync. A packet more than 63
+late is guessed wrong too and fails its tag, so a replay from that far back is still refused, by
+the tag instead of the bitmap.
+
+Upstream accepts 29 behind and 127 ahead, plus 128 ahead when the byte has not wrapped, and
+refuses every other byte without decrypting. The reach ahead matters because of how the protocol
+recovers: a resync is asked for only after 5 s without a good decrypt (Resync), so a burst one
+packet past the reach silences the stream until then. Reading the bytes upstream refuses as ahead
+moves that cliff from 2.5 s of one talker to 3.8 s.
 
 ### Replay protection
 
@@ -256,7 +266,7 @@ or ahead of it. Two edge cases:
 
 - A junk datagram can trigger a request just as a quiet stream resumes. Adopting the reply then
   reopens at most one window of just-resumed audio to replay, the same trade upstream makes.
-- A forged tag that wins a 2^24 collision can move the highest counter up to 127 ahead of the
+- A forged tag that wins a 2^24 collision can move the highest counter up to 192 ahead of the
   server. Adoption is what repairs that; refusing to move backwards would let one bad value
   reject every honest correction.
 
@@ -286,7 +296,7 @@ This client matches desktop behaviour by default. Each departure is deliberate.
 | Refuses servers older than 1.5 | A 1.4 server silently drops protobuf voice. Refusing also removes the legacy voice framing and CELT. | Old servers cannot be joined, even for chat. | `ConnectionStateMachine` |
 | No positional audio | A non-goal; voice is mono end to end. | Positions sent by others are ignored. | `AGENTS.md` |
 | Replay bitmap instead of a generation table | The table can wedge the receive direction (Replay protection). | None on the wire. | `net/ReplayWindow.kt` |
-| IV window: 63 behind, 127 ahead | Ahead matches upstream. Behind is what the replay bitmap holds; upstream stops at 29 and gives no reason. | None on the wire; the choice is local to the receiver. | `net/ReplayWindow.kt` |
+| IV window: 63 behind, 192 ahead | Behind is what the replay bitmap holds; upstream stops at 29 and gives no reason. Ahead is every other byte, as RFC 4303 rebuilds a sequence number; upstream stops at 127 and refuses the rest (The IV). | None on the wire; the choice is local to the receiver. A packet more than 63 late costs a decrypt before it is refused. | `net/ReplayWindow.kt` |
 | Pin checked before the certificate authorities | An authority must not override the user's chosen server. | A renewed certificate must be accepted again. | [network.md](network.md), Trust |
 | 15 s handshake deadline | The protocol has none, and a silent server would hang the connect. | A server slower than that is reported as a timeout. | `ConnectionStateMachine` |
 | UDP health judged by the ping, not the cipher counts | Our encrypt counter advances whether or not a datagram arrives. | Voice can stay on a lossy UDP path: it takes two unanswered pings in a row to move it back to TCP. | `net/VoicePath.kt` |

@@ -143,17 +143,17 @@ class CryptStateTest {
     @Test
     fun aBurstOfLossWithinTheReconstructionSpanStillDecodes() {
         val (a, b) = pair()
-        repeat(126) { send(a, payload(it)) }
+        repeat(191) { send(a, payload(it)) }
         assertArrayEquals(payload(7), receive(b, send(a, payload(7))))
-        assertEquals(CryptStats(good = 1, late = 0, lost = 126, resync = 0, rejected = 0), b.stats())
+        assertEquals(CryptStats(good = 1, late = 0, lost = 191, resync = 0, rejected = 0), b.stats())
     }
 
     @Test
     fun aBurstBeyondTheReconstructionSpanNeedsAResync() {
         val (a, b) = pair()
-        repeat(127) { send(a, payload(it)) }
-        // 128 ahead reads as 128 behind, further back than the window reaches, so it is refused
-        // before any decryption.
+        repeat(192) { send(a, payload(it)) }
+        // 193 ahead is the byte of 63 behind, a slot keying marked spent, so it is refused before
+        // any decryption.
         assertNull(receive(b, send(a, payload(7))))
         assertEquals(CryptStats(good = 0, late = 0, lost = 0, resync = 0, rejected = 1), b.stats())
 
