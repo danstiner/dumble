@@ -81,41 +81,30 @@ data class ConnectUiState(
     val unread: Int = 0,
     val chatDraft: String = "",
     val speakingSessions: Set<Int> = emptySet(),
-    // Read back from our own row in the channel tree rather than remembered from the tap: the
-    // server decides, and it can refuse or force this. One round trip of lag on the button, and no
-    // second copy of the truth to drift.
+    // Both are the ask held by the session, not the server's echo: see [DeafenState].
     val deafened: Boolean = false,
-    // Same discipline as [deafened]: our own row, not the last tap.
     val muted: Boolean = false,
     // An admin mute or channel suppress: self-unmute stays legal but nobody hears us. Something
     // the Mute control says, not a reason to disable it.
     val inaudible: Boolean = false,
     val talkBlock: TalkBlock? = null,
-    // The user's setting; the app state applies it to every session.
     val transmitMode: TransmitMode = TransmitMode.VoiceActivity,
-    // The platform's answer, not the last tap — same discipline as [deafened]. One round trip of
-    // lag on the caption, and no second copy of the truth to drift.
+    // The platform's answer, not the last tap.
     val audioRoutes: AudioRoutes = AudioRoutes(),
-    // The OS answer, read from the system rather than remembered from a dialog. It has to survive
-    // a ViewModel that outlives no connection: the foreground service keeps the process alive after
-    // the task is swiped away, so resuming from the notification builds a fresh ViewModel over a
-    // still-live session, and a "not asked yet" value there would disable Talk for the rest of it.
+    // Read from the system, not remembered from a dialog: the foreground service keeps the process
+    // alive after the task is swiped away, so a fresh ViewModel can open over a live session.
     val microphoneGranted: Boolean = false,
-    // When the session first connected, marked on [BootTimeSource], or null. A mark rather than a
-    // reading so the elapsed duration can only be taken against the clock that produced it —
-    // elapsedNow() — instead of against wall time, with which it shares no origin.
+    // A mark on [BootTimeSource], so the elapsed time can only be read against that clock.
     val connectedSince: ComparableTimeMark? = null,
-    // Whose detail sheet is open. The session rather than the row, so a tree that reshapes under
-    // the sheet cannot leave it describing the wrong person.
+    // Whose detail sheet is open.
     val selectedSession: Int? = null,
     val playoutStats: PlayoutStats? = null,
     // Our own send path's counters; null without a capture session.
     val captureStats: CaptureStats? = null,
     // Another call — the phone's or another app's — has the microphone.
     val callHeld: Boolean = false,
-    // The selected user's ping, or null when the server has not answered for them. Already
-    // matched against [selectedSession]: the reply is asynchronous, so one for the user whose
-    // sheet just closed must never be read under whoever is on screen now.
+    // The selected user's ping, or null. Already matched against [selectedSession]: a late reply
+    // for the user whose sheet just closed must not be read under the one now open.
     val userStats: UserStats? = null,
 ) {
     /**
@@ -177,8 +166,7 @@ class ConnectViewModel internal constructor(
         ),
     )
 
-    // Kotlin's typed combine() maxes at 5 flows, so the app state's flows nest into snapshots to
-    // keep the top-level inside it too. Split by what they describe rather than by arity.
+    // Typed combine() takes at most 5 flows, so the app state's flows nest into snapshots.
     private val selfSnapshot = combine(appState.callHeld, appState.selfState) { held, self ->
         SelfSnapshot(held, self)
     }
@@ -233,12 +221,8 @@ class ConnectViewModel internal constructor(
             )
         }.stateIn(viewModelScope, SharingStarted.Eagerly, ConnectUiState())
 
-    // The last message the user has read — the newest one present when chat was last open (null = read
-    // nothing yet). Anchored to the message *instance*, not an index or count: a capped, conflated, or
-    // reconnected list can't fool identity. A message dropped past MAX_MESSAGES, or one from a prior
-    // session, simply isn't found, so unread falls back to "everything visible" (≤ MAX_MESSAGES). This
-    // relies on the log being append-only, so instances stay stable across emissions — see
-    // ConnectionStateMachine.appendMessage.
+    // The newest message present when chat was last open, or null. The instance, not an index: the
+    // log is capped, and a new session clears it. One that is gone counts every message unread.
     private var lastReadMarker: ChatMessage? = appState.messages.value.lastOrNull()
 
     init {
@@ -268,8 +252,6 @@ class ConnectViewModel internal constructor(
         }
     }
 
-    /** Messages after [lastReadMarker]; the whole list when the marker has scrolled off the cap or
-     *  belongs to a prior session (identity miss) — which naturally bounds unread by the window. */
     private fun unreadAfter(msgs: List<ChatMessage>): Int {
         val marker = lastReadMarker ?: return msgs.size
         return msgs.size - (msgs.indexOfLast { it === marker } + 1)
@@ -337,17 +319,13 @@ class ConnectViewModel internal constructor(
         form.value = form.value.copy(microphoneGranted = granted)
     }
 
-    /** A grant or revocation made in Settings comes with no callback, so every return re-reads it. */
+    /** A grant made in Settings comes with no callback, so every return re-reads it. */
     fun onResume() { form.value = form.value.copy(microphoneGranted = microphoneHeld()) }
 
-    /**
-     * The connected screen is up and the microphone is ours. Separate from the permission result
-     * because the answer outlives the connection it was given for — every connection has to start
-     * its own capture session, not just the one that happened to prompt.
-     */
+    /** The call screen is up with the microphone granted. Every connection needs its own ask: the
+     *  grant outlives the connection it was given for. */
     fun onMicrophoneReady() = appState.requestCapture()
 
-    /** Reads the mute off [uiState] for the same reason [onToggleDeafen] does. */
     fun onToggleMute() = appState.setMuted(!uiState.value.muted)
 
     fun onSelectTransmitMode(mode: TransmitMode) {
@@ -356,27 +334,13 @@ class ConnectViewModel internal constructor(
         appState.setTransmitMode(mode)
     }
 
-    /** Seam for [CallControls]: press and release open and close the transmit gate. */
     fun onTransmitting(active: Boolean) = appState.setTransmitting(active)
 
-    /**
-     * Reads the current value off [uiState] rather than taking it from the caller, so the button and
-     * this can never disagree about what "the other one" means. That value is the ask, not the
-     * server's echo; the roster row is what shows the echo (`docs/mumble-protocol.md`, Self mute
-     * and deafen).
-     */
     fun onToggleDeafen() = appState.setSelfDeaf(!uiState.value.deafened)
 
-    /**
-     * Seam for the route control. Fire-and-forget for the same reason deafen is: the platform's answer
-     * arrives through [ConnectUiState.audioRoutes], so nothing here guesses where audio went.
-     */
+    /** The platform's answer arrives through [ConnectUiState.audioRoutes]. */
     fun onSelectRoute(routeId: String) = appState.requestAudioRoute(routeId)
 
-    /**
-     * Ask the server for one user's ping. Driven by the sheet's own composition rather than a loop
-     * here: polling lasts exactly as long as someone is looking, and a ViewModel that spins a
-     * timer forever is a ViewModel no test can let finish.
-     */
+    /** Called by the open detail sheet, so polling lasts only while someone is looking. */
     fun refreshUserStats(session: Int) = appState.requestUserStats(session)
 }
