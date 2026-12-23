@@ -40,8 +40,8 @@ object NativePlayout {
     const val COUNTER_SHRUNK_PACKETS = 2
     const val COUNTER_CATCH_UP_PACKETS = 3
 
-    /** Fills the callback answered with silence because the reader held the engine's mutex; see
-     *  `PlayoutEngine::setRealtime`. */
+    /** Fills the callback answered with silence because another thread held the engine's mutex; see
+     *  `PlayoutEngine::fillQuantum`. */
     const val COUNTER_CONTENDED_FILLS = 4
 
     /** Wall time per fill in microseconds, max and mean. A window since the last [readStats],

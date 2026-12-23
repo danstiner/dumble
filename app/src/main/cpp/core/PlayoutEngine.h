@@ -42,7 +42,7 @@ static_assert(kEstimatorSlots <= Bitmap::kCapacity,
  * per method rather than once for the type, as PacketQueue and SpeakerDecoder each state theirs:
  * this is the one class where the two sides meet, so there is no single rule to state.
  *
- * fillQuantum is deliberately shaped as an audio data callback: non-blocking in realtime mode,
+ * fillQuantum is deliberately shaped as an audio data callback: non-blocking,
  * allocation-free, and taking its sample count per call. OboePlayout calls it from the output
  * stream's data callback, at whatever size the device asks for — normally one burst.
  *
@@ -84,16 +84,18 @@ public:
      * consumer to move the read index, so a second caller is undefined behaviour even if the two
      * never overlap.
      *
-     * Writes exactly `samples` of mixed audio into `out`. Returns how many speakers produced
-     * audio and writes their sessions into `sessions[0..n)`, which must hold kMaxSpeakers entries.
-     * `liveSpeakers` receives the claimed-slot count — how the caller tells "nobody is here" from
-     * "somebody is prebuffering" — and is always written, refusals included. A `samples` of zero
-     * or less answers kErrorBufferTooSmall rather than a silent frame, and leaves `out` untouched:
-     * the caller must not play a refused fill. A `samples` above the maxQuantumSamples given to
-     * create() is served as consecutive whole fills, and the return value and `liveSpeakers`
-     * describe the last of them.
+     * Writes exactly `samples` of mixed audio into `out` and returns how many speakers produced
+     * audio. A `samples` of zero or less answers kErrorBufferTooSmall rather than a silent frame,
+     * and leaves `out` untouched: the caller must not play a refused fill. A `samples` above the
+     * maxQuantumSamples given to create() is served as consecutive whole fills, and the return
+     * value describes the last of them.
+     *
+     * Every mutex_ acquisition is a try_lock: a fill that finds another thread holding it outputs
+     * silence and counts one in Stats::contendedFills, rather than blocking a realtime thread
+     * behind a normal-priority one — std::mutex has no priority inheritance, and AAudio's
+     * callback contract forbids waiting on one.
      */
-    int fillQuantum(int16_t* out, int samples, int32_t* sessions, int32_t* liveSpeakers);
+    int fillQuantum(int16_t* out, int samples);
 
     /** A whole reading of the engine: plain data, holding no reference to anything the playback
      *  thread owns. */
@@ -139,8 +141,8 @@ public:
         int64_t lostSamples;
         // Packets the queue refused as out of order; see PlayoutStats.
         int64_t outOfOrderPackets;
-        // Realtime-mode fills answered with silence because the reader held mutex_ — see
-        // setRealtime. Monotonic, like the totals above.
+        // Fills answered with silence because another thread held mutex_ — see fillQuantum.
+        // Monotonic, like the totals above.
         uint64_t contendedFills;
 
         // Wall time per fill, max and mean, over the fills since the last stats() read. A device
@@ -160,24 +162,14 @@ public:
      *  margin against a late arrival. 0 until the sink reports. */
     void setWriteAheadSamples(int samples);
 
-    /** Any thread; takes mutex_. The output sink has gone (true) or come back (false). Going
-     *  down releases every slot — tallies harvested, queues and decoders reset — and keeps every
-     *  estimator: with no fills nothing can conceal a spurt in flight, and a backlog played out
-     *  on reopen would be standing delay with no catch-up to trim it, so the next spurt
-     *  prebuffers afresh against a warm estimate. Coming back changes nothing; the argument
-     *  exists so the adapter's two error callbacks are symmetric. */
-    void setOutputDown(bool down);
-
-    /** Any thread. In realtime mode every mutex_ acquisition on the fill path is a try_lock: a
-     *  fill that finds the reader inside offer() outputs silence, touches no per-speaker state,
-     *  and counts one in Stats::contendedFills, rather than blocking a realtime thread behind a
-     *  normal-priority one — std::mutex has no priority inheritance, and AAudio's
-     *  callback contract forbids waiting on one. Off by default, for a caller that is not a
-     *  realtime thread — the host tests — where blocking is harmless; OboePlayout turns it on. */
-    void setRealtime(bool realtime);
+    /** Any thread; takes mutex_. The output sink has gone. Releases every slot — tallies
+     *  harvested, queues and decoders reset — and keeps every estimator: with no fills nothing can
+     *  conceal a spurt in flight, and a backlog played out on reopen would be standing delay with
+     *  no catch-up to trim it, so the next spurt prebuffers afresh against a warm estimate. */
+    void outputDown();
 
 #ifdef DUMBLE_TESTING
-    /** Holds mutex_ around `f`, so a test can stage the contention a realtime fill must survive. */
+    /** Holds mutex_ around `f`, so a test can stage the contention a fill must survive. */
     template <class F>
     void holdMutexForTest(F f) {
         std::lock_guard<std::mutex> guard(mutex_);
@@ -195,15 +187,15 @@ private:
     PlayoutEngine(int sampleRate, int maxQuantumSamples);
 
     /** One fill of at most maxQuantumSamples_: fillQuantum's contract, minus the size loop. */
-    int fillOnce(int16_t* out, int samples, int32_t* sessions, int32_t* liveSpeakers);
+    int fillOnce(int16_t* out, int samples);
 
     /** Any thread; caller already holds mutex_. Slot for this session, claiming a free one if
      *  needed; -1 at the cap. */
     int slotFor(int32_t session);
 
     /** Playback thread; no lock, this is the path that could not take one. Silence for the whole
-     *  fill, the last live count the commit phase saw, and one more contended fill. */
-    int contendedFill(int16_t* out, int samples, int32_t* liveSpeakers);
+     *  fill and one more contended fill. */
+    int contendedFill(int16_t* out, int samples);
 
     /** Playback thread, or any thread while the output is down; caller already holds mutex_.
      *  Frees a claimed slot: tallies harvested, queue and decoder reset. */
@@ -241,11 +233,9 @@ private:
     const int sampleRate_;
     const int maxQuantumSamples_;
     std::atomic<int> writeAhead_{0};
-    std::atomic<bool> realtime_{false};
-    // Both written on the fill path without mutex_ — a contended fill is exactly the one that
-    // could not take it — so stats() and the next fill read them atomically.
+    // Written on the fill path without mutex_ — a contended fill is exactly the one that could
+    // not take it — so stats() reads it atomically.
     std::atomic<uint64_t> contendedFills_{0};
-    std::atomic<int32_t> lastLive_{0};
 #ifdef DUMBLE_TESTING
     std::atomic<bool> heldForTest_{false};
 #endif

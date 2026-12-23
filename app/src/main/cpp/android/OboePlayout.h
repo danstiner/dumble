@@ -62,10 +62,6 @@ private:
 
         // Only the data callback reaches the engine, and close() stops that before it returns.
         playout::PlayoutEngine& engine;
-        // fillQuantum's two outputs, which nothing reads: the poll takes the audible set from
-        // stats() instead, under the engine's own lock.
-        int32_t sessions[playout::kMaxSpeakers] = {};
-        int32_t live = 0;
         // Touched by the realtime thread once the stream is started; rebuilt by open() before
         // requestStart, when no callback can be running for either stream.
         std::unique_ptr<oboe::LatencyTuner> tuner;

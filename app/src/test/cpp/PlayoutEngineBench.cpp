@@ -51,8 +51,6 @@ double concealMicros(const std::vector<uint8_t>& packet, int samples, double dec
 struct Rig {
     std::unique_ptr<pl::PlayoutEngine> e = pl::PlayoutEngine::create(dumble::kSampleRate, pl::kMaxPacketSamples);
     std::vector<int16_t> pcm;
-    std::vector<int32_t> sessions = std::vector<int32_t>(pl::kMaxSpeakers);
-    int32_t live = 0;
     uint64_t frame = 5000;
     int64_t supplied = 0, consumed = 0;
     const std::vector<uint8_t>& packet;
@@ -69,7 +67,7 @@ struct Rig {
         supplied += 960;
     }
     void fill() {
-        e->fillQuantum(pcm.data(), quantum, sessions.data(), &live);
+        e->fillQuantum(pcm.data(), quantum);
         consumed += quantum;
     }
 };
