@@ -26,7 +26,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,41 +40,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import me.danielstiner.dumble.mumble.channeltree.ChannelTree
-import me.danielstiner.dumble.mumble.net.VoicePath
-import me.danielstiner.dumble.mumble.protocol.UserStats
-import me.danielstiner.dumble.mumble.voice.AudioRoutes
-import me.danielstiner.dumble.mumble.voice.CaptureStats
 import me.danielstiner.dumble.mumble.voice.PlayoutDelay
 import me.danielstiner.dumble.mumble.voice.SendDelay
-import me.danielstiner.dumble.mumble.voice.TransmitMode
+import me.danielstiner.dumble.session.SessionStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectedScreen(
-    server: String,
+    state: ConnectUiState,
     sessionId: Int,
-    reconnecting: Boolean,
-    connectedSince: ComparableTimeMark?,
-    roundTripTime: Duration?,
-    voicePath: VoicePath.State,
-    lastServerReplyAt: ComparableTimeMark?,
-    channelTree: ChannelTree,
-    speaking: Set<Int>,
-    unread: Int,
-    microphoneGranted: Boolean,
-    talkBlock: TalkBlock?,
-    deafened: Boolean,
-    transmitMode: TransmitMode,
-    muted: Boolean,
-    inaudible: Boolean,
-    callHeld: Boolean,
-    audioRoutes: AudioRoutes,
-    selectedSession: Int?,
-    selectedDelay: PlayoutDelay?,
-    selectedStats: UserStats?,
-    selfDelay: SendDelay?,
-    captureStats: CaptureStats?,
     onUserClick: (Int) -> Unit,
     onRefreshUserStats: (Int) -> Unit,
     onDismissUserDetail: () -> Unit,
@@ -97,8 +70,8 @@ fun ConnectedScreen(
     //
     // Idempotent: a Chat/Connected remount re-runs this, and requestCapture ignores a session that
     // already has a sender.
-    LaunchedEffect(microphoneGranted) {
-        if (microphoneGranted) onMicrophoneReady()
+    LaunchedEffect(state.microphoneGranted) {
+        if (state.microphoneGranted) onMicrophoneReady()
     }
 
     // Ticks once a second while connected. Keyed on the anchor so a reconnect restarts it, and the
@@ -108,6 +81,8 @@ fun ConnectedScreen(
     // the ping silence being pushed from the session at the ping interval: that would publish a
     // duration already stale when written, and quantise the readout to five seconds when the user
     // is looking at a one-second clock.
+    val connectedSince = state.connectedSince
+    val lastServerReplyAt = state.lastServerReplyAt
     var elapsedSeconds by remember(connectedSince) { mutableStateOf<Long?>(null) }
     var pingAge by remember(connectedSince) { mutableStateOf(Duration.ZERO) }
     LaunchedEffect(connectedSince, lastServerReplyAt) {
@@ -147,7 +122,7 @@ fun ConnectedScreen(
                 // Style and colour for both lines come from the slot's own tokens.
                 title = {
                     Text(
-                        server, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        state.server, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         // Roboto's digits are tabular, so `1` — the narrowest of them — carries the
                         // font's largest left side bearing: 4.8px at 22sp against 1.9px for the
                         // subtitle's `C`, which reads as the status line hanging left of the host.
@@ -158,13 +133,16 @@ fun ConnectedScreen(
                 },
                 subtitle = {
                     Text(
-                        statusLine(elapsedSeconds, roundTripTime, voicePath, pingAge, reconnecting),
+                        statusLine(
+                            elapsedSeconds, state.roundTripTime, state.voicePath, pingAge,
+                            reconnecting = state.status is SessionStatus.Reconnecting,
+                        ),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 },
                 actions = {
                     IconButton(onClick = onOpenChat) {
-                        BadgedBox(badge = { if (unread > 0) Badge { Text("$unread") } }) {
+                        BadgedBox(badge = { if (state.unread > 0) Badge { Text("${state.unread}") } }) {
                             Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chat")
                         }
                     }
@@ -176,38 +154,38 @@ fun ConnectedScreen(
             // In the bottom bar, above the controls: the banner explains why the mic button is
             // inert, near the thumb.
             Column {
-                if (callHeld) HeldBanner()
+                if (state.callHeld) HeldBanner()
                 CallControls(
-                    talkBlock = talkBlock,
-                    deafened = deafened,
-                    audioRoutes = audioRoutes,
+                    talkBlock = state.talkBlock,
+                    deafened = state.deafened,
+                    audioRoutes = state.audioRoutes,
                     onTransmitting = onTransmitting,
                     onToggleDeafen = onToggleDeafen,
                     onSelectRoute = onSelectRoute,
                     onHangUp = onDisconnect,
-                    transmitMode = transmitMode,
-                    muted = muted,
-                    inaudible = inaudible,
+                    transmitMode = state.transmitMode,
+                    muted = state.muted,
+                    inaudible = state.inaudible,
                     onToggleMute = onToggleMute,
                 )
             }
         },
     ) { padding ->
         ChannelTreeView(
-            channelTree,
+            state.channelTree,
             mySession = sessionId,
-            speaking = speaking,
+            speaking = state.speakingSessions,
             onUserClick = onUserClick,
             modifier = Modifier.fillMaxSize().padding(padding),
         )
     }
-    selectedSession?.let { channelTree.users[it] }?.let { u ->
+    state.selectedSession?.let { state.channelTree.users[it] }?.let { u ->
         if (u.session == sessionId) {
             SelfDetailSheet(
                 name = u.name,
-                delay = selfDelay,
-                capture = captureStats,
-                stats = selectedStats,
+                delay = SendDelay.of(state.captureStats, state.voicePath, state.roundTripTime),
+                capture = state.captureStats,
+                stats = state.userStats,
                 onRefresh = { onRefreshUserStats(u.session) },
                 onDismiss = onDismissUserDetail,
             )
@@ -215,8 +193,10 @@ fun ConnectedScreen(
             UserDetailSheet(
                 session = u.session,
                 name = u.name,
-                delay = selectedDelay,
-                stats = selectedStats,
+                delay = PlayoutDelay.of(
+                    u.session, state.playoutStats, state.userStats, state.roundTripTime,
+                ),
+                stats = state.userStats,
                 onRefresh = onRefreshUserStats,
                 onDismiss = onDismissUserDetail,
             )

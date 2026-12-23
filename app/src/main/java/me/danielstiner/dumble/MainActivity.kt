@@ -12,9 +12,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
-import me.danielstiner.dumble.mumble.voice.PlayoutDelay
-import me.danielstiner.dumble.mumble.voice.SendDelay
-import me.danielstiner.dumble.session.SessionStatus
 import me.danielstiner.dumble.session.mySession
 import me.danielstiner.dumble.ui.about.AboutScreen
 import me.danielstiner.dumble.ui.connect.Route
@@ -88,32 +85,8 @@ private fun DumbleAppContent(vm: ConnectViewModel = hiltViewModel()) {
                     onBack = vm::closeChat,
                     modifier = m,
                 ) else ConnectedScreen(
-                    server = state.server,
+                    state = state,
                     sessionId = mySession,
-                    reconnecting = state.status is SessionStatus.Reconnecting,
-                    connectedSince = state.connectedSince,
-                    roundTripTime = state.roundTripTime,
-                    voicePath = state.voicePath,
-                    lastServerReplyAt = state.lastServerReplyAt,
-                    channelTree = state.channelTree,
-                    speaking = state.speakingSessions,
-                    unread = state.unread,
-                    microphoneGranted = state.microphoneGranted,
-                    talkBlock = state.talkBlock,
-                    deafened = state.deafened,
-                    transmitMode = state.transmitMode,
-                    muted = state.muted,
-                    inaudible = state.inaudible,
-                    callHeld = state.callHeld,
-                    audioRoutes = state.audioRoutes,
-                    selectedSession = state.selectedSession,
-                    selectedDelay = state.selectedSession?.let {
-                        PlayoutDelay.of(it, state.playoutStats, state.userStats,
-                                        state.roundTripTime)
-                    },
-                    selectedStats = state.userStats,
-                    selfDelay = SendDelay.of(state.captureStats, state.voicePath, state.roundTripTime),
-                    captureStats = state.captureStats,
                     onUserClick = vm::openUserDetail,
                     onRefreshUserStats = vm::refreshUserStats,
                     onDismissUserDetail = vm::closeUserDetail,
