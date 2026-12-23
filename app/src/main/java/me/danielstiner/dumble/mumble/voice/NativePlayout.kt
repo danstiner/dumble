@@ -65,7 +65,7 @@ object NativePlayout {
 
     /** Returns 0 if native could not build an engine — libopus being unreachable is the only way
      *  that happens, and there is no degraded mode. The stream is opened but not started. */
-    external fun create(sampleRate: Int): Long
+    external fun create(): Long
 
     /** True when a started stream exists on return; see `OboePlayout::start`. */
     external fun start(handle: Long): Boolean
@@ -119,7 +119,7 @@ class NativePlayoutHandle(private val handle: Long) : VoiceReceiver.PlayoutHandl
  */
 fun openNativePlayout(): VoiceReceiver.PlayoutHandle? {
     val handle = runCatching {
-        NativePlayout.create(SAMPLE_RATE)
+        NativePlayout.create()
     }.getOrElse {
         Log.e("VoiceReceiver", "playout engine unavailable, voice receive disabled", it)
         0L

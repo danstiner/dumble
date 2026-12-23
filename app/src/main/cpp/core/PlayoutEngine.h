@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <bitset>
 #include <cstdint>
 #ifdef DUMBLE_TESTING
 #include <functional>
@@ -11,15 +12,9 @@
 #include "core/JitterEstimator.h"
 #include "core/PacketQueue.h"
 #include "core/PlayoutConstants.h"
-#include "core/Bitmap.h"
 #include "core/SpeakerDecoder.h"
 
 namespace dumble::playout {
-
-static_assert(kMaxSpeakers <= Bitmap::kCapacity,
-              "occupancy is one uint64_t, so kMaxSpeakers cannot exceed its width");
-static_assert(kEstimatorSlots <= Bitmap::kCapacity,
-              "estimator occupancy is one uint64_t, so the table cannot outgrow its width");
 
 /**
  * Owns inbound voice below the platform: one PacketQueue and one SpeakerDecoder per sender, mixed
@@ -60,7 +55,7 @@ public:
     /** Any thread; no lock, nothing is shared until it returns. Null when libopus cannot build a
      *  decoder, or when `maxQuantumSamples` is outside (0, kMaxPacketSamples] — every buffer here
      *  and in each speaker is sized from it. */
-    static std::unique_ptr<PlayoutEngine> create(int sampleRate, int maxQuantumSamples);
+    static std::unique_ptr<PlayoutEngine> create(int maxQuantumSamples);
 
     /** Reader thread; takes mutex_. By convention and not by requirement — this is internally
      *  synchronized — but it is the convention the design is built around: the reader must never
@@ -184,7 +179,7 @@ public:
 #endif
 
 private:
-    PlayoutEngine(int sampleRate, int maxQuantumSamples);
+    explicit PlayoutEngine(int maxQuantumSamples);
 
     /** One fill of at most maxQuantumSamples_: fillQuantum's contract, minus the size loop. */
     int fillOnce(int16_t* out, int samples);
@@ -217,7 +212,7 @@ private:
     // the key scan. One estimator is 208 bytes, so scanning those structs strides 13.8 KB to
     // read 64 session ids; the keys alone are 256 bytes, and the occupancy is one word. The bodies
     // are touched only on a hit.
-    Bitmap estimatorUsed_;
+    std::bitset<kEstimatorSlots> estimatorUsed_;
     int32_t estimatorSessions_[kEstimatorSlots] = {};
     BootClock::time_point estimatorLastArrival_[kEstimatorSlots] = {};
     JitterEstimator estimators_[kEstimatorSlots];
@@ -230,7 +225,6 @@ private:
     // whichever sender has the largest one own the shared minimum.
     JitterEstimator downlink_;
 
-    const int sampleRate_;
     const int maxQuantumSamples_;
     std::atomic<int> writeAhead_{0};
     // Written on the fill path without mutex_ — a contended fill is exactly the one that could
@@ -241,7 +235,7 @@ private:
 #endif
 
     std::mutex mutex_;
-    Bitmap slots_;
+    std::bitset<kMaxSpeakers> slots_;
     int32_t sessions_[kMaxSpeakers] = {};
     // Samples of silence a claimed slot has answered with in a row. Zeroed on claim.
     int idleSamples_[kMaxSpeakers] = {};

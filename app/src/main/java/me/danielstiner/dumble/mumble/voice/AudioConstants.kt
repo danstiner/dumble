@@ -1,9 +1,8 @@
 package me.danielstiner.dumble.mumble.voice
 
-/** Mumble voice is 48 kHz mono; this pins the playback side to the protocol. The native capture
- *  side pins itself independently (CaptureConstants.h kSampleRate) — deliberate twins, not a
- *  shared definition; see the note there. The playout engine takes its rate through
- *  PlayoutEngine::create, so it has nothing of its own to drift. */
+/** Mumble voice is 48 kHz mono; this pins the Kotlin side to the protocol. The native side
+ *  pins itself independently (CaptureConstants.h kSampleRate) — deliberate twins, not a
+ *  shared definition; see the note there. */
 const val SAMPLE_RATE = 48000
 
 /** One 10 ms frame at [SAMPLE_RATE], the unit Mumble's `frame_number` counts in. Nothing in the

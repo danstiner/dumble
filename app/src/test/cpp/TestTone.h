@@ -20,22 +20,8 @@ inline std::vector<int16_t> tone(int samples, double amplitude = 8000.0) {
     return pcm;
 }
 
-// One packet spanning `samples`, from a shared encoder. The encoder is a leaked static and
-// predicts across calls, so every packet after the first is a mid-spurt payload; use
-// encodeToneAlone for a spurt opener cut from fresh state.
-inline std::vector<uint8_t> encodeTone(int samples) {
-    static auto enc =
-        dumble::AudioEncoder::create(dumble::kSampleRate, dumble::kChannels, 40000).release();
-    const std::vector<int16_t> pcm = tone(samples);
-    std::vector<uint8_t> packet(dumble::playout::kMaxPacketBytes);
-    const int n = enc->encode(pcm.data(), samples, packet.data(), int(packet.size()));
-    EXPECT_GT(n, 0);
-    packet.resize(n > 0 ? n : 0);
-    return packet;
-}
-
 // One standalone packet from a fresh encoder — no prediction history from earlier calls.
-inline std::vector<uint8_t> encodeToneAlone(int samples, int bitrate = 40000) {
+inline std::vector<uint8_t> encodeTone(int samples, int bitrate = 40000) {
     auto enc = dumble::AudioEncoder::create(dumble::kSampleRate, dumble::kChannels, bitrate);
     EXPECT_TRUE(enc);
     if (!enc) return {};
@@ -57,11 +43,9 @@ inline std::vector<int16_t> silence(int samples) {
     return std::vector<int16_t>(size_t(samples), 0);
 }
 
-// One encoder held across calls, so a test can build a run whose prediction state is continuous.
-// The existing helpers cannot express an onset: encodeTone shares a hidden static across every
-// test in the binary, and encodeToneAlone starts cold every time. An attack — silence, then tone,
-// through one encoder — is the signal the energy gate's blind spot is made of, so it needs a
-// fixture that can produce one.
+// One encoder held across calls, so a test can build a run whose prediction state is continuous,
+// which encodeTone cannot: an onset — silence, then tone, through one encoder — is the signal the
+// energy gate's blind spot is made of.
 class Stream {
 public:
     explicit Stream(int bitrate = 40000)

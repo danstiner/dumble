@@ -15,7 +15,7 @@ using dumble::testtone::tone;
 
 // One packet of `frameSamples` duration — fresh encoder, so each is a spurt opener.
 std::vector<uint8_t> encodePacket(int frameSamples) {
-    return dumble::testtone::encodeToneAlone(frameSamples);
+    return dumble::testtone::encodeTone(frameSamples);
 }
 
 }  // namespace

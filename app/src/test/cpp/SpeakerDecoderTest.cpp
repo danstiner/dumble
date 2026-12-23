@@ -22,7 +22,7 @@ std::vector<uint8_t> encode(int tenMsUnits) {
 }
 
 std::unique_ptr<SpeakerDecoder> newDecoder() {
-    auto d = SpeakerDecoder::create(dumble::kSampleRate, kFrame);
+    auto d = SpeakerDecoder::create(kFrame);
     EXPECT_TRUE(d);
     return d;
 }
@@ -34,14 +34,14 @@ void decode(SpeakerDecoder& d, const std::vector<uint8_t>& p) {
 }  // namespace
 
 TEST(SpeakerDecoder, CreateBuildsADecoderUpFront) {
-    EXPECT_TRUE(SpeakerDecoder::create(dumble::kSampleRate, kFrame));
+    EXPECT_TRUE(SpeakerDecoder::create(kFrame));
 }
 
 TEST(SpeakerDecoder, CreateRefusesAQuantumTheFifoCannotBeSizedFrom) {
-    EXPECT_FALSE(SpeakerDecoder::create(dumble::kSampleRate, 0));
-    EXPECT_FALSE(SpeakerDecoder::create(dumble::kSampleRate, -1));
-    EXPECT_FALSE(SpeakerDecoder::create(dumble::kSampleRate, pl::kMaxPacketSamples + 1));
-    EXPECT_TRUE(SpeakerDecoder::create(dumble::kSampleRate, pl::kMaxPacketSamples));
+    EXPECT_FALSE(SpeakerDecoder::create(0));
+    EXPECT_FALSE(SpeakerDecoder::create(-1));
+    EXPECT_FALSE(SpeakerDecoder::create(pl::kMaxPacketSamples + 1));
+    EXPECT_TRUE(SpeakerDecoder::create(pl::kMaxPacketSamples));
 }
 
 TEST(SpeakerDecoder, StartsWithNothingBuffered) {
@@ -115,9 +115,6 @@ TEST(SpeakerDecoder, ResetDropsTheDecodersHistory) {
     // The reason reset() exists: a decoder is handed from sender to sender, and libopus predicts
     // across packets. A reused decoder must produce what a fresh one would, or the new speaker's
     // first packet carries the previous speaker's tail.
-    //
-    // One payload decoded by both: encode()'s encoder is a static and predicts across calls, so
-    // re-encoding the same PCM for the second decoder would compare two different packets.
     const std::vector<uint8_t> other = encode(2);
     const std::vector<uint8_t> first = encode(1);
 

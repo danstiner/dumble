@@ -49,7 +49,7 @@ double concealMicros(const std::vector<uint8_t>& packet, int samples, double dec
 }
 
 struct Rig {
-    std::unique_ptr<pl::PlayoutEngine> e = pl::PlayoutEngine::create(dumble::kSampleRate, pl::kMaxPacketSamples);
+    std::unique_ptr<pl::PlayoutEngine> e = pl::PlayoutEngine::create(pl::kMaxPacketSamples);
     std::vector<int16_t> pcm;
     uint64_t frame = 5000;
     int64_t supplied = 0, consumed = 0;

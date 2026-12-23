@@ -34,7 +34,7 @@ class SpeakerDecoder {
 public:
     /** Null when libopus cannot build a decoder, or when `maxQuantumSamples` is outside
      *  (0, kMaxPacketSamples] — the fifo is sized from it, and the rounding overflows above that. */
-    static std::unique_ptr<SpeakerDecoder> create(int sampleRate, int maxQuantumSamples);
+    static std::unique_ptr<SpeakerDecoder> create(int maxQuantumSamples);
 
     /** Decodes one packet into the PCM fifo. A payload libopus refuses adds nothing and is not an
      *  error here: PlayoutEngine measures every packet before it is queued, so the only way one
