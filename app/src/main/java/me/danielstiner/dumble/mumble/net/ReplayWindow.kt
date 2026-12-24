@@ -37,19 +37,15 @@ internal class ReplayWindow {
     }
 
     /**
-     * Writes to [out] the nonce to try for a packet: the counter nearest the top whose low byte
-     * is [hint], the only byte sent. That is 128 behind to 127 ahead.
+     * Writes to [out] the nonce to try for a packet: the one counter from 63 behind the top to
+     * 192 ahead of it whose low byte is [hint], the only byte sent.
      *
-     * False, with [out] untouched, when that counter is refused. There is only one guess, so an
-     * attacker cannot force a second decrypt.
+     * False, with [out] untouched, when that counter has already been accepted. There is only one
+     * guess, so an attacker cannot force a second decrypt.
      */
     fun rebuildNonce(hint: Int, out: ByteArray): Boolean {
         val offset = offsetFor(hint)
-        if (offset <= 0) {
-            val behind = -offset
-            // Refused: further back than the bitmap records, or its bit says already accepted.
-            if (behind > MAX_LATE || (bitmap ushr behind) and 1L != 0L) return false
-        }
+        if (offset <= 0 && (bitmap ushr -offset) and 1L != 0L) return false
         addToCounter(top, offset, out)
         return true
     }
@@ -71,8 +67,17 @@ internal class ReplayWindow {
         return offset
     }
 
-    /** Offset from the top of the nearest counter whose low byte is [hint]: -128 to 127. */
-    private fun offsetFor(hint: Int): Int = (hint - top[0]).toByte().toInt()
+    /**
+     * Offset from the top of the counter whose low byte is [hint]: -63 to 192.
+     *
+     * A counter the bitmap no longer covers can never be accepted, so no byte is spent on one:
+     * whatever the window does not claim is ahead. IPsec rebuilds the half of a sequence number
+     * it does not send the same way (RFC 4303 appendix A2.2).
+     */
+    private fun offsetFor(hint: Int): Int {
+        val ahead = (hint - top[0]) and 0xFF
+        return if (ahead > 0xFF - MAX_LATE) ahead - 0x100 else ahead
+    }
 
     companion object {
         /** How far behind the top a packet is still accepted: a Long holds the top and 63 more. */

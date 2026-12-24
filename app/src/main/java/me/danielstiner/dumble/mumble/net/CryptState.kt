@@ -132,8 +132,8 @@ class CryptState {
         val wire1 = src[2]
         val wire2 = src[3]
 
-        // Refused before any AES: a replay, or a packet too far behind. A wrong guess that gets
-        // past here fails the tag.
+        // Refused before any AES: a replay. A packet too far out to rebuild gets past here as a
+        // wrong guess and fails the tag.
         if (!window.rebuildNonce(hint, nonce)) return reject()
 
         // open() hands back unverified plaintext and a recomputed tag; only this comparison
