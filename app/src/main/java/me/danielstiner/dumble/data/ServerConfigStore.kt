@@ -20,7 +20,7 @@ interface ServerConfigStore {
     suspend fun lastUsed(): ServerProfile?
     suspend fun saveLastUsed(profile: ServerProfile)
 
-    /** Push-to-talk unless stored otherwise — the mode that cannot transmit by surprise. */
+    /** Voice activity unless stored otherwise. */
     suspend fun transmitMode(): TransmitMode
     suspend fun saveTransmitMode(mode: TransmitMode)
 }

@@ -106,6 +106,15 @@ class ConnectViewModelTest {
         assertEquals(ServerProfile("h", 64738, "u"), store.saved)
     }
 
+    @Test fun theCallIsTitledWithTheServerConnectedNotTheFormAsEditedSince() = runTest(dispatcher) {
+        val vm = ConnectViewModel(FakeAppState(), FakeConfigStore(null))
+        vm.onHostChange("h"); vm.onUsernameChange("u")
+        vm.onConnect()
+        vm.onHostChange("not a host")
+        runCurrent()
+        assertEquals("h", vm.uiState.value.server)
+    }
+
     @Test fun anyEditRetiresARejectionOfTheFormUntilTheNextConnect() = runTest(dispatcher) {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
@@ -387,6 +396,15 @@ class ConnectViewModelTest {
         advanceUntilIdle()
         assertEquals(true, held.uiState.value.microphoneGranted)
         assertEquals(false, notHeld.uiState.value.microphoneGranted)
+    }
+
+    @Test fun aGrantMadeAwayFromTheAppIsSeenOnReturn() = runTest(dispatcher) {
+        var held = false
+        val vm = ConnectViewModel(FakeAppState(), FakeConfigStore(null)) { held }
+        held = true
+        vm.onResume()
+        runCurrent()
+        assertEquals(true, vm.uiState.value.microphoneGranted)
     }
 
     @Test fun microphonePermissionResultRecordsGrant() = runTest(dispatcher) {

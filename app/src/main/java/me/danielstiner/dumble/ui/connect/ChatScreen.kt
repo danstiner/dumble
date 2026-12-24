@@ -49,8 +49,9 @@ fun ChatScreen(
 ) {
     BackHandler(onBack = onBack)
     val listState = rememberLazyListState()
-    // Always snap to newest on arrival; v1 skips "only if already at bottom" tracking.
-    LaunchedEffect(messages.size) {
+    // Always snap to newest on arrival; v1 skips "only if already at bottom" tracking. Keyed on
+    // the newest message, not the count, which stops changing once the log is full.
+    LaunchedEffect(messages.lastOrNull()) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
     }
     Scaffold(
@@ -91,8 +92,7 @@ fun ChatScreen(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // No item key: AppState.messages is append-only (or cleared wholesale on reconnect),
-            // never reordered, so positional identity is stable. ChatMessage has no id to key on.
+            // No item key: ChatMessage has no id to key on.
             items(messages) { msg -> MessageRow(msg, mySession) }
         }
     }
