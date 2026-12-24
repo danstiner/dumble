@@ -107,13 +107,11 @@ JitterEstimator* PlayoutEngine::estimatorForSlot(int slot) {
     return nullptr;
 }
 
-int PlayoutEngine::fillQuantum(int16_t* out, int samples, int32_t* sessions,
-                               int32_t* liveSpeakers) {
+int PlayoutEngine::fillQuantum(int16_t* out, int samples) {
     if (samples <= 0) {
         // Diagnostic, not silence: a 0 would leave a caller that sized its frame wrong permanently
         // mute with nothing to look at. `out` is left alone — writing `samples` of anything would
         // mean trusting the number this branch exists to reject.
-        *liveSpeakers = 0;
         return kErrorBufferTooSmall;
     }
     // Chunked here rather than by the caller so the host suite covers it: a device callback can
@@ -122,19 +120,15 @@ int PlayoutEngine::fillQuantum(int16_t* out, int samples, int32_t* sessions,
     int producing = 0;
     for (int done = 0; done < samples; done += maxQuantumSamples_) {
         const int n = std::min(maxQuantumSamples_, samples - done);
-        producing = fillOnce(out + done, n, sessions, liveSpeakers);
+        producing = fillOnce(out + done, n);
     }
     return producing;
 }
 
-int PlayoutEngine::fillOnce(int16_t* out, int samples, int32_t* sessions, int32_t* liveSpeakers) {
+int PlayoutEngine::fillOnce(int16_t* out, int samples) {
     const int64_t started = monotonicMicros();
-    // Taken (blocking mode) or attempted (realtime mode); every acquisition below is this one.
-    const auto acquire = [this] {
-        return realtime_.load(std::memory_order_relaxed)
-                   ? std::unique_lock<std::mutex>(mutex_, std::try_to_lock)
-                   : std::unique_lock<std::mutex>(mutex_);
-    };
+    // Attempted, never waited for; every acquisition below is this one.
+    const auto acquire = [this] { return std::unique_lock<std::mutex>(mutex_, std::try_to_lock); };
     std::memset(accumulator_.data(), 0, size_t(samples) * sizeof(int32_t));
 
     // Snapshot which slots are claimed, so the decode phase runs with the mutex released. The
@@ -148,7 +142,7 @@ int PlayoutEngine::fillOnce(int16_t* out, int samples, int32_t* sessions, int32_
     int liveCount = 0;
     {
         const auto guard = acquire();
-        if (!guard.owns_lock()) return contendedFill(out, samples, liveSpeakers);
+        if (!guard.owns_lock()) return contendedFill(out, samples);
         for (int i = 0; i < kMaxSpeakers; i++) {
             if (!slots_.test(i)) continue;
             // Snapshotted with the slot rather than read in the decode phase, which runs with the
@@ -188,7 +182,7 @@ int PlayoutEngine::fillOnce(int16_t* out, int samples, int32_t* sessions, int32_
                 // Contention here costs the speakers already drained this fill their burst: the
                 // read indexes moved, the mix is discarded. One burst of silence, no splice.
                 const auto guard = acquire();
-                if (!guard.owns_lock()) return contendedFill(out, samples, liveSpeakers);
+                if (!guard.owns_lock()) return contendedFill(out, samples);
                 const JitterEstimator* est = estimatorForSlot(live[n]);
                 len = queue.pop(packetScratch_, kMaxPacketBytes, target[n],
                                 est && !est->discontinuous(), &concealSamples);
@@ -226,11 +220,11 @@ int PlayoutEngine::fillOnce(int16_t* out, int samples, int32_t* sessions, int32_
     }
     mixFinalize(accumulator_.data(), out, samples);
 
-    // Commit: sessions, per-fill bookkeeping and retirement, in one acquisition.
+    // Commit: per-fill bookkeeping and retirement, in one acquisition.
     int producing = 0;
     {
         const auto guard = acquire();
-        if (!guard.owns_lock()) return contendedFill(out, samples, liveSpeakers);
+        if (!guard.owns_lock()) return contendedFill(out, samples);
         for (int n = 0; n < liveCount; n++) {
             const int i = live[n];
             PacketQueue& queue = queues_[i];
@@ -238,8 +232,7 @@ int PlayoutEngine::fillOnce(int16_t* out, int samples, int32_t* sessions, int32_
             audible_[i] = audible;
             // From the decoder itself once a fill, so the count cannot drift from it.
             decodedAhead_[i] = decoders_[i]->available();
-            // sessions_[i] is still the speaker the snapshot saw — see the snapshot comment.
-            if (audible) sessions[producing++] = sessions_[i];
+            if (audible) producing++;
             // Judged before endFill, which closes the gate speaking() reads. One gap, one charge,
             // however many fills its hold spans — and stallSamples_ keeps counting past
             // kConcealSamples, so the fill that gives up on a stall is not a second gap. speaking()
@@ -290,8 +283,6 @@ int PlayoutEngine::fillOnce(int16_t* out, int samples, int32_t* sessions, int32_
                 releaseSlot(i);
             }
         }
-        *liveSpeakers = slots_.count();
-        lastLive_.store(*liveSpeakers, std::memory_order_relaxed);
         const uint64_t micros = uint64_t(monotonicMicros() - started);
         fillMicrosSum_ += micros;
         fillCount_++;
@@ -300,10 +291,9 @@ int PlayoutEngine::fillOnce(int16_t* out, int samples, int32_t* sessions, int32_
     return producing;
 }
 
-int PlayoutEngine::contendedFill(int16_t* out, int samples, int32_t* liveSpeakers) {
+int PlayoutEngine::contendedFill(int16_t* out, int samples) {
     std::memset(out, 0, size_t(samples) * sizeof(int16_t));
     contendedFills_.fetch_add(1, std::memory_order_relaxed);
-    *liveSpeakers = lastLive_.load(std::memory_order_relaxed);
     return 0;
 }
 
@@ -379,12 +369,7 @@ void PlayoutEngine::setWriteAheadSamples(int samples) {
     writeAhead_.store(samples > 0 ? samples : 0, std::memory_order_relaxed);
 }
 
-void PlayoutEngine::setRealtime(bool realtime) {
-    realtime_.store(realtime, std::memory_order_relaxed);
-}
-
-void PlayoutEngine::setOutputDown(bool down) {
-    if (!down) return;
+void PlayoutEngine::outputDown() {
     std::lock_guard<std::mutex> guard(mutex_);
     // Off the playback thread, which releaseSlot's decoder reset normally requires. Safe here
     // because there is no playback thread to race: the stream has settled in Paused, or AAudio

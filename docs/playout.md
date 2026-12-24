@@ -92,15 +92,15 @@ front, the same test read 139 ms against 130.
   `VoiceReceiver`'s monitor. It touches queues only, under the engine's mutex. Its refusals are
   logged and nothing more, since a misbehaving server can cause each of them at will.
 - **`fillQuantum`** runs on the callback thread. It takes the mutex to pop and releases it to
-  decode. `setRealtime(true)`, on for the life of the session, makes every acquisition a
-  `try_lock`; a contended fill is counted (`contended`).
+  decode. Every acquisition is a `try_lock`; a contended fill is counted
+  (`contended`).
 - **The callback** does three things only: `fillQuantum`, `tune()`, and `setWriteAheadSamples`
   when the tuner changed the buffer. No logging, no allocation, no other stream call.
 - **The poll** is the only caller of `start()` and `pause()`. `start()` is idempotent while a
   stream runs. After a stream error it tells the engine and opens another, at most once a second.
 - **Teardown.** `stop()` joins the poll before destroying the session, and `offer()` and
   `destroy()` share the receiver's monitor, so nothing is in flight against a freed session.
-- **A slot** is released by retirement inside a fill, or by `setOutputDown` when the stream is
+- **A slot** is released by retirement inside a fill, or by `outputDown` when the stream is
   gone. Never in `offer()`.
 
 ## Queue policy
@@ -119,7 +119,7 @@ front, the same test read 139 ms against 130.
   100 ms (`kConcealSamples`), then the speaker goes silent. A slot retires after 100 ms of silence
   with its queue drained (`kRetireIdleSamples`), or after 1 s stalled below its gate
   (`kStallIdleSamples`).
-- **Output down.** After a stream error the poll calls `setOutputDown(true)`. Every slot is
+- **Output down.** After a stream error the poll calls `outputDown()`. Every slot is
   released, with tallies collected and queues and decoders reset, and every estimator is kept. A
   spurt cut by the error prebuffers afresh on reopen against a warm estimate, instead of playing
   its backlog as standing delay.

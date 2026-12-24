@@ -21,7 +21,7 @@ namespace dumble::playout {
  * Playback-thread-only. PlayoutEngine pops a packet under its mutex and then calls decode() with
  * the mutex released, so a slow decode never stalls the reader thread; nothing here may be touched
  * from the reader side. Takes no lock of its own: PcmRing is an SPSC ring whose two ends both sit
- * on the playback thread — the output stream's callback, or setOutputDown's caller once the
+ * on the playback thread — the output stream's callback, or outputDown's caller once the
  * stream has stopped. Its atomics buy nothing here; they are the price of sharing PcmRing with
  * capture, whose two ends sit on different threads.
  *

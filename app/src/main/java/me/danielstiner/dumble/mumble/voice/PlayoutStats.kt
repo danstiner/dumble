@@ -38,8 +38,8 @@ import kotlin.time.Duration.Companion.microseconds
  * so neither is loss and neither is in [droppedPackets]. [targetSamples] is what each speaker's
  * gate is measuring against, and is read beside [bufferedSamples].
  *
- * [contendedFills] are fills the engine's realtime path answered with silence because the reader
- * held its mutex — see `PlayoutEngine::setRealtime`; per spurt, like the other counts. The fill
+ * [contendedFills] are fills the engine answered with silence because another thread held its
+ * mutex — see `PlayoutEngine::fillQuantum`; per spurt, like the other counts. The fill
  * time pair is the wall time the engine spent per fill since the last sample, decodes included:
  * a device callback's budget is one burst, and this is how much of it the engine used.
  *

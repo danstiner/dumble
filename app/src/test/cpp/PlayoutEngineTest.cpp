@@ -89,16 +89,12 @@ void arm(PlayoutEngine& e, int32_t session, int count = kColdStartPackets) {
 }
 
 int producingThisFill(PlayoutEngine& e, std::vector<int16_t>& pcm) {
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
-    return e.fillQuantum(pcm.data(), kFrame, speaking.data(), &live);
+    return e.fillQuantum(pcm.data(), kFrame);
 }
 
 int liveThisFill(PlayoutEngine& e, std::vector<int16_t>& pcm) {
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
-    e.fillQuantum(pcm.data(), kFrame, speaking.data(), &live);
-    return live;
+    e.fillQuantum(pcm.data(), kFrame);
+    return e.stats().speakers;
 }
 
 // Fills until the engine stops producing, returning how many carried audio.
@@ -167,10 +163,8 @@ void talkSteadily(PlayoutEngine& e, Talker& t, int fills, bool quiet) {
 TEST(PlayoutEngine, AnIdleEngineProducesNothing) {
     auto e = newEngine();
     std::vector<int16_t> pcm(kFrame, 999);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers, -1);
-    int32_t live = -1;
-    EXPECT_EQ(0, e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live));
-    EXPECT_EQ(0, live);
+    EXPECT_EQ(0, e->fillQuantum(pcm.data(), kFrame));
+    EXPECT_EQ(0, e->stats().speakers);
 }
 
 TEST(PlayoutEngine, ReportsTheProducingSessions) {
@@ -178,12 +172,11 @@ TEST(PlayoutEngine, ReportsTheProducingSessions) {
     arm(*e, 7);
     arm(*e, 9);
     std::vector<int16_t> pcm(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers, -1);
-    int32_t live = -1;
-    const int producing = e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live);
-    EXPECT_EQ(2, producing);
-    EXPECT_EQ(2, live);
-    std::vector<int32_t> got(speaking.begin(), speaking.begin() + producing);
+    EXPECT_EQ(2, e->fillQuantum(pcm.data(), kFrame));
+    const PlayoutEngine::Stats stats = e->stats();
+    ASSERT_EQ(2, stats.speakers);
+    EXPECT_TRUE(stats.audible[0] && stats.audible[1]);
+    std::vector<int32_t> got(stats.sessions, stats.sessions + stats.speakers);
     std::sort(got.begin(), got.end());
     EXPECT_EQ(std::vector<int32_t>({7, 9}), got);
 }
@@ -195,10 +188,8 @@ TEST(PlayoutEngine, ActiveCountIncludesASpeakerThatIsStillPrebuffering) {
     const std::vector<uint8_t> p = encode(1);
     ASSERT_EQ(pl::kOfferAccepted, offer(*e, 3, p));
     std::vector<int16_t> pcm(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers, -1);
-    int32_t live = -1;
-    EXPECT_EQ(0, e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live));
-    EXPECT_EQ(1, live);
+    EXPECT_EQ(0, e->fillQuantum(pcm.data(), kFrame));
+    EXPECT_EQ(1, e->stats().speakers);
 }
 
 TEST(PlayoutEngine, AFillLargerThanTheQuantumIsServedInWholeChunks) {
@@ -206,18 +197,17 @@ TEST(PlayoutEngine, AFillLargerThanTheQuantumIsServedInWholeChunks) {
     // can ask for more than the engine was built for, and it is served as consecutive whole fills.
     auto e = newEngine();
     std::vector<int16_t> pcm(3 * kFrame, int16_t(0x7777));
-    std::vector<int32_t> sessions(pl::kMaxSpeakers);
-    int32_t live = 0;
     arm(*e, 1);
     // Terminated, so what is left of the spurt is exactly the packets not yet played.
     ASSERT_EQ(pl::kOfferAccepted, offer(*e, 1, {}, true));
     // Three quanta in one call: every chunk must be written (the fill pattern is gone) and the
     // spurt must have advanced three quanta, not one.
-    ASSERT_EQ(1, e->fillQuantum(pcm.data(), 3 * kFrame, sessions.data(), &live));
+    ASSERT_EQ(1, e->fillQuantum(pcm.data(), 3 * kFrame));
     for (int i = 0; i < 3 * kFrame; i += kFrame)
         EXPECT_NE(int16_t(0x7777), pcm[i]) << "chunk " << i / kFrame;
-    EXPECT_EQ(1, sessions[0]);
-    EXPECT_EQ(1, live);
+    const PlayoutEngine::Stats stats = e->stats();
+    ASSERT_EQ(1, stats.speakers);
+    EXPECT_EQ(1, stats.sessions[0]);
     EXPECT_EQ(kColdStartPackets - 3, drainSpurt(*e));
 }
 
@@ -225,26 +215,21 @@ TEST(PlayoutEngine, AFillOfZeroSamplesIsStillRefused) {
     // A 0 would read as "nobody is speaking" and mute a caller that sized its frame wrong.
     auto e = newEngine();
     std::vector<int16_t> pcm(kFrame, int16_t(0x7777));
-    std::vector<int32_t> sessions(pl::kMaxSpeakers);
-    int32_t live = 7;
-    EXPECT_EQ(pl::kErrorBufferTooSmall, e->fillQuantum(pcm.data(), 0, sessions.data(), &live));
+    EXPECT_EQ(pl::kErrorBufferTooSmall, e->fillQuantum(pcm.data(), 0));
     EXPECT_EQ(int16_t(0x7777), pcm[0]) << "a refused fill wrote into the caller's buffer";
-    EXPECT_EQ(0, live);
 }
 
 TEST(PlayoutEngine, MixesTwoSpeakersLouderThanOne) {
     auto e = newEngine();
     arm(*e, 1);
     std::vector<int16_t> one(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
-    ASSERT_EQ(1, e->fillQuantum(one.data(), kFrame, speaking.data(), &live));
+    ASSERT_EQ(1, e->fillQuantum(one.data(), kFrame));
 
     auto both = newEngine();
     arm(*both, 1);
     arm(*both, 2);
     std::vector<int16_t> two(kFrame);
-    ASSERT_EQ(2, both->fillQuantum(two.data(), kFrame, speaking.data(), &live));
+    ASSERT_EQ(2, both->fillQuantum(two.data(), kFrame));
 
     double energyOne = 0, energyTwo = 0;
     for (int i = 0; i < kFrame; i++) {
@@ -258,24 +243,20 @@ TEST(PlayoutEngine, RetiresASilentSpeakerAndFreesItsSlot) {
     auto e = newEngine();
     arm(*e, 5);
     std::vector<int16_t> pcm(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
     for (int i = 0; i < kColdStartPackets + kConcealFills + kRetireIdleFills + 1; i++)
-        e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live);
-    EXPECT_EQ(0, live);
+        e->fillQuantum(pcm.data(), kFrame);
+    EXPECT_EQ(0, e->stats().speakers);
 }
 
 TEST(PlayoutEngine, ASessionReclaimsASlotAfterRetirement) {
     auto e = newEngine();
     arm(*e, 5);
     std::vector<int16_t> pcm(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
     for (int i = 0; i < kColdStartPackets + kConcealFills + kRetireIdleFills + 1; i++)
-        e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live);
-    ASSERT_EQ(0, live);
+        e->fillQuantum(pcm.data(), kFrame);
+    ASSERT_EQ(0, e->stats().speakers);
     arm(*e, 5);
-    EXPECT_EQ(1, e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live));
+    EXPECT_EQ(1, e->fillQuantum(pcm.data(), kFrame));
 }
 
 TEST(PlayoutEngine, CapsConcurrentSpeakers) {
@@ -302,10 +283,8 @@ TEST(PlayoutEngine, ReportsAPayloadLibopusCannotParse) {
     // occupy a speaker slot others could use. Nor is it a drop — kOfferMalformedPacket already
     // reported it.
     std::vector<int16_t> pcm(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = -1;
-    e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live);
-    EXPECT_EQ(0, live) << "a refused payload claimed a slot";
+    e->fillQuantum(pcm.data(), kFrame);
+    EXPECT_EQ(0, e->stats().speakers) << "a refused payload claimed a slot";
     EXPECT_EQ(0, droppedOf(*e)) << "a refused payload was double-reported as a drop";
     // The next good packet from this session claims one normally and plays.
     const std::vector<uint8_t> good = encode(1);
@@ -324,9 +303,7 @@ TEST(PlayoutEngine, AMalformedFinalPacketStillEndsItsSpurt) {
               e->offer(3, malformed, 2, frameFor(3)++, /*terminator=*/true, kArrival));
 
     std::vector<int16_t> pcm(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
-    EXPECT_EQ(1, e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live))
+    EXPECT_EQ(1, e->fillQuantum(pcm.data(), kFrame))
         << "the terminator was discarded along with the payload";
 }
 
@@ -576,9 +553,7 @@ TEST(PlayoutEngine, AnOversizedFinalPacketStillEndsItsSpurt) {
     ASSERT_EQ(pl::kOfferPacketTooLarge, offer(*e, 3, huge, /*terminator=*/true));
 
     std::vector<int16_t> pcm(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
-    EXPECT_EQ(1, e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live))
+    EXPECT_EQ(1, e->fillQuantum(pcm.data(), kFrame))
         << "the terminator was discarded along with the payload";
 }
 
@@ -593,9 +568,7 @@ TEST(PlayoutEngine, FillsALargerQuantumFromMultiplePacketsInOneFill) {
     ASSERT_TRUE(e);
     arm(*e, 1);
     std::vector<int16_t> pcm(kTwoFrames);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
-    ASSERT_EQ(1, e->fillQuantum(pcm.data(), kTwoFrames, speaking.data(), &live));
+    ASSERT_EQ(1, e->fillQuantum(pcm.data(), kTwoFrames));
 }
 
 TEST(PlayoutEngine, TenMillisecondSenderDrainsOneFramePerFill) {
@@ -687,8 +660,6 @@ TEST(PlayoutEngine, AReclaimedSlotDecodesLikeAFreshOne) {
     };
 
     std::vector<int16_t> reused(kFrame), fresh(kFrame), pcm(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
 
     auto e = newEngine();
     armWith(*e, 7);
@@ -696,11 +667,11 @@ TEST(PlayoutEngine, AReclaimedSlotDecodesLikeAFreshOne) {
     for (int i = 0; i < kRetireIdleFills + 1; i++) liveThisFill(*e, pcm);
     ASSERT_EQ(0, liveThisFill(*e, pcm)) << "session 7 never released its slot";
     armWith(*e, 8);
-    ASSERT_EQ(1, e->fillQuantum(reused.data(), kFrame, speaking.data(), &live));
+    ASSERT_EQ(1, e->fillQuantum(reused.data(), kFrame));
 
     auto clean = newEngine();
     armWith(*clean, 8);
-    ASSERT_EQ(1, clean->fillQuantum(fresh.data(), kFrame, speaking.data(), &live));
+    ASSERT_EQ(1, clean->fillQuantum(fresh.data(), kFrame));
 
     EXPECT_EQ(fresh, reused);
 }
@@ -713,38 +684,53 @@ TEST(PlayoutEngine, SurvivesConcurrentOfferAndFill) {
     // More sessions than kMaxSpeakers, so claim, refusal at the cap and retirement all churn
     // against the fill loop rather than the slot set settling and staying put.
     constexpr int kSessions = 3 * pl::kMaxSpeakers;
+    // The reader is paced to the fills. Left to spin, it holds the mutex almost always, and a
+    // fill only ever tries the lock: measured, 3 fills in 1000 got in. At this pace about 2 in
+    // 100 lose it, so both outcomes run, and the rest decode while offers land.
+    constexpr int kOffersPerFill = 16;
+    std::atomic<uint64_t> attempts{0};
     std::thread reader([&] {
+        uint64_t seen = 0;
         for (int i = 0; !stop.load(std::memory_order_relaxed); i++) {
             const int32_t session = int32_t(i % kSessions);
             // Every session on schedule, a frame per round, so peak-hold windows close and
             // histogram updates race the fills.
             const BootClock::time_point arrival = kArrival + (i / kSessions) * pl::kFrameNumberUnit;
             offer(*e, session, p, i % 32 == 31, arrival);
+            if (i % kOffersPerFill == kOffersPerFill - 1) {
+                while (attempts.load(std::memory_order_relaxed) == seen &&
+                       !stop.load(std::memory_order_relaxed)) {}
+                seen = attempts.load(std::memory_order_relaxed);
+            }
         }
     });
     std::vector<int16_t> pcm(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
     int64_t previousConcealed = 0;
-    for (int i = 0; i < 5000; i++) {
-        const int producing = e->fillQuantum(pcm.data(), kFrame, speaking.data(), &live);
-        // The invariants that must hold however the two threads interleave. A torn read of the
-        // slot set shows up here as a producing count above the live count, or above the cap.
+    // A fill that loses the lock answers silence and touches nothing, so the loop runs until
+    // enough fills have got in, not for a count of attempts.
+    constexpr uint64_t kFillsThatGotIn = 5000;
+    constexpr uint64_t kAttemptLimit = 200 * kFillsThatGotIn;
+    uint64_t contended = 0;
+    uint64_t i = 0;
+    for (; i - contended < kFillsThatGotIn; i++) {
+        ASSERT_LT(i, kAttemptLimit) << "fills almost never took the lock: " << contended << " lost";
+        attempts.fetch_add(1, std::memory_order_relaxed);
+        const int producing = e->fillQuantum(pcm.data(), kFrame);
+        // The invariants that must hold however the two threads interleave.
         ASSERT_GE(producing, 0);
         ASSERT_LE(producing, pl::kMaxSpeakers);
-        ASSERT_GE(live, 0);
-        ASSERT_LE(live, pl::kMaxSpeakers);
-        for (int n = 0; n < producing; n++) {
-            ASSERT_GE(speaking[n], 0);
-            ASSERT_LT(speaking[n], kSessions) << "session outside the range the reader offers";
-        }
         if (i % 100 == 0) {
             const PlayoutEngine::Stats stats = e->stats();
             ASSERT_GE(stats.speakers, 0);
             ASSERT_LE(stats.speakers, pl::kMaxSpeakers);
-            for (int n = 0; n < stats.speakers; n++) ASSERT_GE(stats.depths[n], 0);
+            for (int n = 0; n < stats.speakers; n++) {
+                ASSERT_GE(stats.depths[n], 0);
+                ASSERT_GE(stats.sessions[n], 0);
+                ASSERT_LT(stats.sessions[n], kSessions) << "session outside the range the reader offers";
+            }
             ASSERT_GE(stats.concealedGaps, previousConcealed);
             previousConcealed = stats.concealedGaps;
+            contended = stats.contendedFills;
         }
     }
     stop.store(true, std::memory_order_relaxed);
@@ -758,8 +744,6 @@ TEST(PlayoutEngine, SurvivesArbitraryGarbageOnTheWire) {
     std::mt19937 rng(0xD00Du);
     std::vector<uint8_t> buf(pl::kMaxPacketBytes + 64);
     std::vector<int16_t> out(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
     int64_t lastDropped = 0, lastConcealed = 0;
 
     for (int i = 0; i < 8000; i++) {
@@ -772,9 +756,7 @@ TEST(PlayoutEngine, SurvivesArbitraryGarbageOnTheWire) {
         e->offer(session, buf.data(), len, frameFor(session)++, (rng() & 7) == 0,
                  kArrival + i * 1ms);
         if ((i & 15) == 0) {
-            ASSERT_GE(e->fillQuantum(out.data(), kFrame, speaking.data(), &live), 0);
-            ASSERT_GE(live, 0);
-            ASSERT_LE(live, pl::kMaxSpeakers);
+            ASSERT_GE(e->fillQuantum(out.data(), kFrame), 0);
         }
         if ((i & 255) == 0) {
             const PlayoutEngine::Stats stats = e->stats();
@@ -796,30 +778,26 @@ TEST(PlayoutEngine, SurvivesEveryTruncationOfARealPacket) {
     auto e = newEngine();
     const std::vector<uint8_t> p = encode(2);
     std::vector<int16_t> out(kFrame);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
     for (int cut = 0; cut <= int(p.size()); cut++) {
         e->offer(7, p.data(), cut, frameFor(7)++, false, kArrival);
-        ASSERT_GE(e->fillQuantum(out.data(), kFrame, speaking.data(), &live), 0) << "cut=" << cut;
+        ASSERT_GE(e->fillQuantum(out.data(), kFrame), 0) << "cut=" << cut;
     }
 }
 
 TEST(PlayoutEngine, AColdSpeakerWaitsOutTheColdStartTarget) {
     auto engine = newEngine();
     ASSERT_TRUE(engine);
-    int32_t sessions[pl::kMaxSpeakers];
-    int32_t live = 0;
     std::vector<int16_t> out(kFrame);
     const auto payload = dumble::testtone::encodeToneAlone(kFrame);
 
     // 80 ms of cold-start target, in 10 ms packets: the first seven produce nothing.
     for (int i = 0; i < 7; i++) {
         offer(*engine, 1, payload);
-        EXPECT_EQ(engine->fillQuantum(out.data(), kFrame, sessions, &live), 0)
+        EXPECT_EQ(engine->fillQuantum(out.data(), kFrame), 0)
             << "the gate opened before the cold-start target at packet " << i;
     }
     offer(*engine, 1, payload);
-    EXPECT_EQ(engine->fillQuantum(out.data(), kFrame, sessions, &live), 1);
+    EXPECT_EQ(engine->fillQuantum(out.data(), kFrame), 1);
 }
 
 TEST(PlayoutEngine, TheWriteAheadIsAddedToEveryTarget) {
@@ -828,17 +806,15 @@ TEST(PlayoutEngine, TheWriteAheadIsAddedToEveryTarget) {
     // Two frames sit in the output sink ahead of playout, so the gate must hold two packets
     // longer than the cold-start target for the queue itself to hold that target once they drain.
     engine->setWriteAheadSamples(2 * kFrame);
-    int32_t sessions[pl::kMaxSpeakers];
-    int32_t live = 0;
     std::vector<int16_t> out(kFrame);
     const auto payload = dumble::testtone::encodeToneAlone(kFrame);
     for (int i = 0; i < kColdStartPackets + 1; i++) {
         offer(*engine, 1, payload);
-        EXPECT_EQ(engine->fillQuantum(out.data(), kFrame, sessions, &live), 0)
+        EXPECT_EQ(engine->fillQuantum(out.data(), kFrame), 0)
             << "the gate opened before target + write-ahead at packet " << i;
     }
     offer(*engine, 1, payload);
-    EXPECT_EQ(engine->fillQuantum(out.data(), kFrame, sessions, &live), 1);
+    EXPECT_EQ(engine->fillQuantum(out.data(), kFrame), 1);
     EXPECT_EQ(engine->stats().targets[0], pl::kColdStartSamples + 2 * kFrame);
 }
 
@@ -907,12 +883,11 @@ TEST(PlayoutEngine, OutputDownAbandonsEveryQueueAndKeepsEveryEstimate) {
     const int64_t droppedBefore = droppedOf(*e);
     ASSERT_GT(droppedBefore, 0);
 
-    e->setOutputDown(true);
+    e->outputDown();
     const auto down = e->stats();
     EXPECT_EQ(0, down.speakers);
     EXPECT_EQ(droppedBefore, down.droppedPackets) << "the tally must survive the reset";
 
-    e->setOutputDown(false);
     offer(*e, 1, payload, false, now);
     const auto back = e->stats();
     ASSERT_EQ(1, back.speakers);
@@ -931,12 +906,9 @@ TEST(PlayoutEngine, StatsReportFillTimeSinceTheLastRead) {
     EXPECT_EQ(0u, e->stats().fillMicrosMax) << "a read resets the window";
 }
 
-TEST(PlayoutEngine, ARealtimeFillThatFindsTheMutexHeldFallsSilentAndCountsIt) {
+TEST(PlayoutEngine, AFillThatFindsTheMutexHeldFallsSilentAndCountsIt) {
     auto e = newEngine();
-    e->setRealtime(true);
     std::vector<int16_t> pcm(kFrame, int16_t(0x7777));
-    std::vector<int32_t> s(pl::kMaxSpeakers);
-    int32_t live = 0;
     arm(*e, 1);
     ASSERT_EQ(1, producingThisFill(*e, pcm));
     const int depthBefore = depthOf(*e);
@@ -949,33 +921,16 @@ TEST(PlayoutEngine, ARealtimeFillThatFindsTheMutexHeldFallsSilentAndCountsIt) {
     // A fill that waited for the mutex would hang until the holder lets go, not run slow. The 5 s
     // wait only bounds that hang; reaching it is the failure.
     auto fill = std::async(std::launch::async,
-                           [&] { return e->fillQuantum(pcm.data(), kFrame, s.data(), &live); });
+                           [&] { return e->fillQuantum(pcm.data(), kFrame); });
     const bool blocked = fill.wait_for(std::chrono::seconds(5)) == std::future_status::timeout;
     release = true;
     holder.join();
     ASSERT_FALSE(blocked) << "the fill waited for the mutex";
     EXPECT_EQ(0, fill.get());
     for (int i = 0; i < kFrame; i++) ASSERT_EQ(0, pcm[i]) << "sample " << i;
-    EXPECT_EQ(1, live);
+    EXPECT_EQ(1, e->stats().speakers);
     EXPECT_EQ(1u, e->stats().contendedFills);
     EXPECT_EQ(depthBefore, depthOf(*e)) << "a contended fill popped a packet";
-}
-
-TEST(PlayoutEngine, ARealtimeFillWithTheMutexFreeMatchesBlockingMode) {
-    auto a = newEngine(), b = newEngine();
-    b->setRealtime(true);
-    std::vector<int16_t> pa(kFrame), pb(kFrame);
-    // One payload for both: encode()'s encoder predicts across calls.
-    const std::vector<uint8_t> p = encode(1);
-    for (int i = 0; i < kColdStartPackets; i++) {
-        ASSERT_EQ(pl::kOfferAccepted, offer(*a, 1, p));
-        ASSERT_EQ(pl::kOfferAccepted, offer(*b, 1, p));
-    }
-    for (int i = 0; i < kColdStartPackets; i++) {
-        ASSERT_EQ(producingThisFill(*a, pa), producingThisFill(*b, pb));
-        ASSERT_EQ(pa, pb) << "fill " << i;
-    }
-    EXPECT_EQ(0u, b->stats().contendedFills);
 }
 
 TEST(PlayoutEngine, ASlotSurvivesItsEstimatorBeingEvicted) {
@@ -1187,10 +1142,8 @@ protected:
         return e;
     }
     int fill(PlayoutEngine& e, std::vector<int16_t>& pcm) {
-        std::vector<int32_t> s(pl::kMaxSpeakers);
-        return e.fillQuantum(pcm.data(), quantum(), s.data(), &live_);
+        return e.fillQuantum(pcm.data(), quantum());
     }
-    int32_t live_ = 0;
 };
 
 TEST_P(PlayoutEngineQuantum, AStalledSpeakerIsConcealedForAboutOneHundredMilliseconds) {
@@ -1218,7 +1171,7 @@ TEST_P(PlayoutEngineQuantum, ADrainedSpeakerRetiresAfterAboutOneHundredMilliseco
     // the first of those fills, and the window closes somewhere inside the last.
     while (fill(*e, pcm) == 1) {}
     int idleFills = 1;
-    while (live_ > 0 && idleFills < 100) { fill(*e, pcm); idleFills++; }
+    while (e->stats().speakers > 0 && idleFills < 100) { fill(*e, pcm); idleFills++; }
     EXPECT_GE(idleFills * quantum(), pl::kRetireIdleSamples);
     EXPECT_LE(idleFills * quantum(), pl::kRetireIdleSamples + 2 * quantum());
 }
@@ -1606,9 +1559,7 @@ TEST(PlayoutEngine, OfferReportsWhatWasAheadOfThePacketEvenInsideAFill) {
         }
     };
     std::vector<int16_t> pcm(kFrame / 2);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
-    e->fillQuantum(pcm.data(), kFrame / 2, speaking.data(), &live);
+    e->fillQuantum(pcm.data(), kFrame / 2);
     ASSERT_EQ(1, popped);
     EXPECT_EQ(kColdStartPackets * kFrame, inside) << "the popped packet still counts: none of it is mixed yet";
 
@@ -1624,11 +1575,8 @@ TEST(PlayoutEngine, NothingIsAheadOfASpeakerReleasedWithAudioStillDecoded) {
     auto e = newEngine();
     arm(*e, 7);
     std::vector<int16_t> pcm(kFrame / 2);
-    std::vector<int32_t> speaking(pl::kMaxSpeakers);
-    int32_t live = 0;
-    e->fillQuantum(pcm.data(), kFrame / 2, speaking.data(), &live);
-    e->setOutputDown(true);
-    e->setOutputDown(false);
+    e->fillQuantum(pcm.data(), kFrame / 2);
+    e->outputDown();
 
     int32_t ahead = -1;
     ASSERT_EQ(pl::kOfferAccepted, offerAhead(*e, 7, &ahead));

@@ -67,7 +67,7 @@ bool OboePlayout::start() {
     if (stream_ && callbacks_->streamDead.load(std::memory_order_acquire)) {
         // Oboe closed it on its own thread. The engine's spurt in flight is gone with it; the
         // next spurt prebuffers afresh against the estimates it kept.
-        engine_.setOutputDown(true);
+        engine_.outputDown();
         stream_.reset();
         streamStarted_ = false;
     }
@@ -78,9 +78,6 @@ bool OboePlayout::start() {
         if (open() != oboe::Result::OK) return false;
     }
     if (streamStarted_) return true;
-    // From the first callback on, the engine's filler runs on a realtime thread: every fill
-    // must take the engine's mutex with try_lock or not at all.
-    engine_.setRealtime(true);
     const oboe::Result r = stream_->requestStart();
     if (r != oboe::Result::OK) {
         // The stream is gone, not merely busy: on the MMAP path a disconnect while paused —
@@ -90,11 +87,10 @@ bool OboePlayout::start() {
         LOGW("requestStart: %s", oboe::convertToText(r));
         stream_->close();
         stream_.reset();
-        engine_.setOutputDown(true);
+        engine_.outputDown();
         return false;
     }
     streamStarted_ = true;
-    engine_.setOutputDown(false);
     return true;
 }
 
@@ -113,7 +109,7 @@ void OboePlayout::pause() {
     // hold ends every spurt here: whoever was mid-word is not left "speaking" for its length,
     // and their queue is emptied rather than played stale on resume — the receiver drops
     // packets while held for the same reason.
-    engine_.setOutputDown(true);
+    engine_.outputDown();
     // Flushed as well as paused, so the silence buffered while idle is not what plays first
     // when the next spurt starts.
     const oboe::Result r = stream_->requestFlush();
@@ -153,10 +149,10 @@ void OboePlayout::close() {
 oboe::DataCallbackResult OboePlayout::Callbacks::onAudioReady(oboe::AudioStream* stream,
                                                               void* audioData,
                                                               int32_t numFrames) {
-    // Realtime thread. fillQuantum in realtime mode never blocks, and tune() touches only the
+    // Realtime thread. fillQuantum never blocks, and tune() touches only the
     // stream's own buffer size; nothing else belongs here — see AAudio's callback contract.
     static_assert(kChannels == 1, "fillQuantum counts samples, which are frames only while mono");
-    engine.fillQuantum(static_cast<int16_t*>(audioData), numFrames, sessions, &live);
+    engine.fillQuantum(static_cast<int16_t*>(audioData), numFrames);
     tuner->tune();
     const int32_t size = stream->getBufferSizeInFrames();
     if (size != lastBufferSize) {

@@ -166,8 +166,6 @@ Call simulate(const Scenario& s, const std::vector<int16_t>& microphone, millise
     milliseconds lastArrival = 0ms;
     size_t delivered = 0;
     uint8_t buf[kMaxPacketBytes];
-    int32_t sessions[pl::kMaxSpeakers];
-    int32_t live = 0;
 
     capture->setGateOpen(true);
     for (milliseconds t = 0ms; t < length; t += 1ms) {
@@ -203,7 +201,7 @@ Call simulate(const Scenario& s, const std::vector<int16_t>& microphone, millise
         if (t % s.outputCallback == 0ms) {
             // What is filled now is heard once the audio the sink already holds has played.
             playout->fillQuantum(call.heard.data() + pl::samplesIn(t + writeAhead(s)),
-                                 pl::samplesIn(s.outputCallback), sessions, &live);
+                                 pl::samplesIn(s.outputCallback));
         }
     }
     // A packet that failed to encode is skipped, and playout would conceal it.
