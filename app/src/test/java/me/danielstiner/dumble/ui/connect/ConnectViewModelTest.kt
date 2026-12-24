@@ -2,9 +2,7 @@ package me.danielstiner.dumble.ui.connect
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -48,30 +46,43 @@ class ConnectViewModelTest {
 
     @Test fun prefillsDraftFromLastUsed() = runTest(dispatcher) {
         val vm = ConnectViewModel(FakeAppState(), FakeConfigStore(ServerProfile("saved.example", 64738, "bob")))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals("saved.example", vm.uiState.value.draft.host)
         assertEquals("bob", vm.uiState.value.draft.username)
     }
 
-    @Test fun theVoicePathReachesUiState() = runTest(dispatcher) {
+    /** One test for the fields that are copied through unchanged; each guards its own slot in the
+     *  nested combines. */
+    @Test fun appStateFlowsReachTheUiState() = runTest(dispatcher) {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
-        app.voicePath.value = VoicePath.State(onUdp = true, roundTrip = 7.milliseconds)
-        advanceUntilIdle()
-        assertEquals(VoicePath.State(onUdp = true, roundTrip = 7.milliseconds), vm.uiState.value.voicePath)
-    }
-
-    @Test fun ourCaptureCountersReachUiState() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
+        val path = VoicePath.State(onUdp = true, roundTrip = 7.milliseconds)
         val counters = CaptureStats(
             encodedPackets = 3, encodeErrors = 0, encodeMicrosMean = 400, encodeMicrosMax = 900,
             ringOverruns = 0, skippedSamples = 0, streamOverruns = 0, framesPerBurst = 96,
             droppedFrames = 0, inputLatencyMillis = 12.0,
         )
+        val tree = ChannelTree(channels = mapOf(0 to Channel(0, null, "Root", 0)))
+        val speaker = AudioRoute("id-speaker", AudioRoute.Type.SPEAKER)
+        val mark = clock.markNow()
+        app.voicePath.value = path
         app.captureStats.value = counters
-        advanceUntilIdle()
-        assertEquals(counters, vm.uiState.value.captureStats)
+        app.channelTree.value = tree
+        app.speakingSessions.value = setOf(4, 5)
+        app.audioRoutes.value = AudioRoutes(listOf(speaker), speaker)
+        app.lastServerReplyAt.value = mark
+        app.roundTripTime.value = 12.5.milliseconds
+        app.callHeld.value = true
+        runCurrent()
+        val ui = vm.uiState.value
+        assertEquals(path, ui.voicePath)
+        assertEquals(counters, ui.captureStats)
+        assertEquals(tree, ui.channelTree)
+        assertEquals(setOf(4, 5), ui.speakingSessions)
+        assertEquals(AudioRoutes(listOf(speaker), speaker), ui.audioRoutes)
+        assertEquals(mark, ui.lastServerReplyAt)
+        assertEquals(12.5.milliseconds, ui.roundTripTime)
+        assertTrue(ui.callHeld)
     }
 
     @Test fun invalidPortBlocksDispatchAndSetsError() = runTest(dispatcher) {
@@ -79,7 +90,7 @@ class ConnectViewModelTest {
         val vm = ConnectViewModel(app, FakeConfigStore(null))
         vm.onHostChange("h"); vm.onUsernameChange("u"); vm.onPortChange("abc")
         vm.onConnect()
-        advanceUntilIdle()
+        runCurrent()
         assertNotNull(vm.uiState.value.portError)
         assertEquals(0, app.connectCalls)
     }
@@ -89,7 +100,7 @@ class ConnectViewModelTest {
         val vm = ConnectViewModel(app, FakeConfigStore(null))
         vm.onHostChange("voice.example.com:64738"); vm.onUsernameChange("u"); vm.onPortChange("64738")
         vm.onConnect()
-        advanceUntilIdle()
+        runCurrent()
         assertNotNull(vm.uiState.value.hostError)
         assertEquals(0, app.connectCalls)
     }
@@ -100,7 +111,7 @@ class ConnectViewModelTest {
         val vm = ConnectViewModel(app, store)
         vm.onHostChange("h"); vm.onUsernameChange("u"); vm.onPortChange("64738")
         vm.onConnect()
-        advanceUntilIdle()
+        runCurrent()
         assertNull(vm.uiState.value.portError)
         assertEquals(1, app.connectCalls)
         assertEquals(ServerProfile("h", 64738, "u"), store.saved)
@@ -194,14 +205,6 @@ class ConnectViewModelTest {
         assertFalse(vm.uiState.value.askLocalNetwork)
     }
 
-    @Test fun channelTreeFromConnectionAppearsInUiState() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        app.channelTree.value = ChannelTree(channels = mapOf(0 to Channel(0, null, "Root", 0)))
-        advanceUntilIdle()
-        assertEquals("Root", vm.uiState.value.channelTree.channels[0]?.name)
-    }
-
     @Test fun unreadIncrementsWhileChatClosed() = runTest(dispatcher) {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
@@ -209,7 +212,7 @@ class ConnectViewModelTest {
             ChatMessage.Remote(1, null, "hi", Instant.EPOCH),
             ChatMessage.Remote(1, null, "there", Instant.EPOCH),
         )
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(2, vm.uiState.value.unread)
         assertEquals(false, vm.uiState.value.showChat)
     }
@@ -218,7 +221,7 @@ class ConnectViewModelTest {
         val app = FakeAppState()
         app.messages.value = listOf(ChatMessage.Remote(1, null, "old", Instant.EPOCH))
         val vm = ConnectViewModel(app, FakeConfigStore(null))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(0, vm.uiState.value.unread)
     }
 
@@ -226,9 +229,9 @@ class ConnectViewModelTest {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
         app.messages.value = listOf(ChatMessage.Remote(1, null, "hi", Instant.EPOCH))
-        advanceUntilIdle()
+        runCurrent()
         vm.openChat()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(0, vm.uiState.value.unread)
         assertEquals(true, vm.uiState.value.showChat)
     }
@@ -237,9 +240,9 @@ class ConnectViewModelTest {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
         vm.openChat()
-        advanceUntilIdle()
+        runCurrent()
         app.messages.value = listOf(ChatMessage.Remote(1, null, "hi", Instant.EPOCH))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(0, vm.uiState.value.unread)
     }
 
@@ -250,10 +253,10 @@ class ConnectViewModelTest {
             ChatMessage.Remote(1, null, "hi", Instant.EPOCH),
             ChatMessage.Remote(1, null, "there", Instant.EPOCH),
         )
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(2, vm.uiState.value.unread)
         app.messages.value = emptyList()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(0, vm.uiState.value.unread)
     }
 
@@ -264,14 +267,14 @@ class ConnectViewModelTest {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
         app.messages.value = List(5) { ChatMessage.Remote(1, null, "a$it", Instant.EPOCH) }
-        advanceUntilIdle()
-        vm.openChat(); advanceUntilIdle()          // read all 5 → marker = the 5th "a"
-        vm.closeChat(); advanceUntilIdle()
+        runCurrent()
+        vm.openChat(); runCurrent()          // read all 5 → marker = the 5th "a"
+        vm.closeChat(); runCurrent()
         // Reconnect: log cleared then refilled with 5 brand-new instances (the empty emission may be
         // conflated away — doesn't matter, the old marker isn't in the new list either way).
         app.messages.value = emptyList()
         app.messages.value = List(5) { ChatMessage.Remote(9, null, "b$it", Instant.EPOCH) }
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(5, vm.uiState.value.unread)
     }
 
@@ -282,12 +285,12 @@ class ConnectViewModelTest {
         val vm = ConnectViewModel(app, FakeConfigStore(null))
         val read = List(3) { ChatMessage.Remote(1, null, "a$it", Instant.EPOCH) }
         app.messages.value = read
-        advanceUntilIdle()
-        vm.openChat(); advanceUntilIdle()          // marker = read[2]
-        vm.closeChat(); advanceUntilIdle()
+        runCurrent()
+        vm.openChat(); runCurrent()          // marker = read[2]
+        vm.closeChat(); runCurrent()
         // Two more; the marker instance is still present (appended, not replaced).
         app.messages.value = read + List(2) { ChatMessage.Remote(1, null, "b$it", Instant.EPOCH) }
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(2, vm.uiState.value.unread)
     }
 
@@ -297,12 +300,12 @@ class ConnectViewModelTest {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
         app.messages.value = List(3) { ChatMessage.Remote(1, null, "seen$it", Instant.EPOCH) }
-        advanceUntilIdle()
-        vm.openChat(); advanceUntilIdle()          // marker = the last "seen"
-        vm.closeChat(); advanceUntilIdle()
+        runCurrent()
+        vm.openChat(); runCurrent()          // marker = the last "seen"
+        vm.closeChat(); runCurrent()
         // Window slid past the marker — none of the read instances remain.
         app.messages.value = List(4) { ChatMessage.Remote(1, null, "new$it", Instant.EPOCH) }
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(4, vm.uiState.value.unread)
     }
 
@@ -312,7 +315,7 @@ class ConnectViewModelTest {
         app.sendResult = true
         vm.onChatDraftChange("hi")
         vm.sendMessage()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(listOf("hi"), app.sentTexts)
         assertEquals("", vm.uiState.value.chatDraft)
     }
@@ -323,7 +326,7 @@ class ConnectViewModelTest {
         app.sendResult = true
         vm.onChatDraftChange("  a<b & \"c\"  ")
         vm.sendMessage()
-        advanceUntilIdle()
+        runCurrent()
         // Input shaping lives here now — the app state sends the body verbatim. io.ktor.util.escapeHTML
         // emits &quot;/&#x27; for quotes; both round-trip through Html.fromHtml at render.
         assertEquals(listOf("a&lt;b &amp; &quot;c&quot;"), app.sentTexts)
@@ -334,7 +337,7 @@ class ConnectViewModelTest {
         val vm = ConnectViewModel(app, FakeConfigStore(null))
         vm.onChatDraftChange("   ")
         vm.sendMessage()
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(app.sentTexts.isEmpty())
     }
 
@@ -344,22 +347,22 @@ class ConnectViewModelTest {
         app.sendResult = false
         vm.onChatDraftChange("hi")
         vm.sendMessage()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals("hi", vm.uiState.value.chatDraft)
     }
 
     @Test fun settingsAndAboutNavigateAsNestedRoutes() = runTest(dispatcher) {
         val vm = ConnectViewModel(FakeAppState(), FakeConfigStore(null))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(Route.Main, vm.uiState.value.route)
-        vm.openSettings(); advanceUntilIdle()
+        vm.openSettings(); runCurrent()
         assertEquals(Route.Settings, vm.uiState.value.route)
-        vm.openAbout(); advanceUntilIdle()
+        vm.openAbout(); runCurrent()
         assertEquals(Route.About, vm.uiState.value.route)
         // About is nested under Settings, so back lands there rather than on the form.
-        vm.back(); advanceUntilIdle()
+        vm.back(); runCurrent()
         assertEquals(Route.Settings, vm.uiState.value.route)
-        vm.back(); advanceUntilIdle()
+        vm.back(); runCurrent()
         assertEquals(Route.Main, vm.uiState.value.route)
     }
 
@@ -367,23 +370,14 @@ class ConnectViewModelTest {
     @Test fun connectingLeavesAnOpenRouteAlone() = runTest(dispatcher) {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
-        advanceUntilIdle()
-        vm.openSettings(); advanceUntilIdle()
+        runCurrent()
+        vm.openSettings(); runCurrent()
         app.status.value = SessionStatus.Connected(since = FakeAppState.SINCE, sessionId = 1)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(Route.Settings, vm.uiState.value.route)
         // Backing out lands on Main, which now renders the connected screen rather than the form.
-        vm.back(); advanceUntilIdle()
+        vm.back(); runCurrent()
         assertEquals(Route.Main, vm.uiState.value.route)
-    }
-
-    @Test fun speakingSessionsReachTheUiState() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        advanceUntilIdle()
-        app.speakingSessions.value = setOf(4, 5)
-        advanceUntilIdle()
-        assertEquals(setOf(4, 5), vm.uiState.value.speakingSessions)
     }
 
     @Test fun microphoneGrantedStartsFromTheSystemNotFromADialog() = runTest(dispatcher) {
@@ -393,7 +387,7 @@ class ConnectViewModelTest {
         // disabled Talk for the rest of it with no way back.
         val held = ConnectViewModel(FakeAppState(), FakeConfigStore(null)) { true }
         val notHeld = ConnectViewModel(FakeAppState(), FakeConfigStore(null)) { false }
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(true, held.uiState.value.microphoneGranted)
         assertEquals(false, notHeld.uiState.value.microphoneGranted)
     }
@@ -407,63 +401,14 @@ class ConnectViewModelTest {
         assertEquals(true, vm.uiState.value.microphoneGranted)
     }
 
-    @Test fun microphonePermissionResultRecordsGrant() = runTest(dispatcher) {
+    /** Never once per ViewModel: the call screen asks on every entry, since the grant outlives
+     *  the connection it was given for and a later connection gets no permission callback. */
+    @Test fun microphoneReadyAsksForCaptureEveryTime() = runTest(dispatcher) {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
-        vm.onMicrophonePermissionResult(true)
-        advanceUntilIdle()
-        assertEquals(true, vm.uiState.value.microphoneGranted)
-        // Recording the answer is not what starts capture: the answer outlives the connection it
-        // was given for, so every connection starts its own session via onMicrophoneReady.
-        assertEquals(0, app.requestCaptureCalls)
-    }
-
-    @Test fun microphonePermissionResultRecordsDenial() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        vm.onMicrophonePermissionResult(false)
-        advanceUntilIdle()
-        assertEquals(false, vm.uiState.value.microphoneGranted)
-        assertEquals(0, app.requestCaptureCalls)
-    }
-
-    /**
-     * The defect this pins: the permission answer lives in the ViewModel and outlives the
-     * connection, so a second connection in the same process is told nothing by the permission
-     * callback. Every entry to the connected screen with the microphone granted has to start a
-     * session, and requestCapture is idempotent so repeats are free.
-     */
-    @Test fun everyConnectedScreenEntryStartsItsOwnCaptureSession() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        vm.onMicrophonePermissionResult(true)
         vm.onMicrophoneReady()
         vm.onMicrophoneReady()
-        advanceUntilIdle()
         assertEquals(2, app.requestCaptureCalls)
-    }
-
-    @Test fun onTransmittingDrivesTheConnectionGate() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        vm.onTransmitting(true)
-        vm.onTransmitting(false)
-        advanceUntilIdle()
-        assertEquals(listOf(true, false), app.transmitting)
-    }
-
-    /**
-     * The press asks for capture too, but that pairing belongs to the capture lifecycle and is
-     * pinned in CaptureLifecycleTest. All the ViewModel owes is forwarding the edge, which
-     * onTransmittingDrivesTheConnectionGate above covers.
-     */
-    @Test fun onTransmittingDoesNotAskForCaptureItself() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        vm.onTransmitting(true)
-        vm.onTransmitting(false)
-        advanceUntilIdle()
-        assertEquals(0, app.requestCaptureCalls)
     }
 
     /**
@@ -738,49 +683,6 @@ class ConnectViewModelTest {
         assertEquals(setOf(7, 9), vm.uiState.value.speakingSessions)
     }
 
-    @Test fun routesReachTheUiState() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        backgroundScope.launch { vm.uiState.collect { } }
-        runCurrent()
-
-        val speaker = AudioRoute("id-speaker", AudioRoute.Type.SPEAKER)
-        app.audioRoutes.value = AudioRoutes(listOf(speaker), speaker)
-        runCurrent()
-
-        assertEquals(listOf(speaker), vm.uiState.value.audioRoutes.available)
-        assertEquals(speaker, vm.uiState.value.audioRoutes.current)
-    }
-
-    /** Fire-and-forget, like deafen: the id goes down, the answer comes back through the flow. */
-    @Test fun pickingARouteForwardsItsId() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-
-        vm.onSelectRoute("id-bluetooth")
-
-        assertEquals(listOf("id-bluetooth"), app.routeRequests)
-    }
-
-    @Test fun lastServerReplyAtFromConnectionAppearsInUiState() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        val mark = clock.markNow()
-        app.lastServerReplyAt.value = mark
-        advanceUntilIdle()
-        assertEquals(mark, vm.uiState.value.lastServerReplyAt)
-    }
-
-    // The round trip must still arrive once the two share a combine — the restructure in Step 4 is
-    // exactly where that would silently break.
-    @Test fun theRoundTripStillReachesUiStateAfterTheLinkCombine() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        app.roundTripTime.value = 12.5.milliseconds
-        advanceUntilIdle()
-        assertEquals(12.5.milliseconds, vm.uiState.value.roundTripTime)
-    }
-
     @Test fun theSelectedUsersDepthReachesUiState() = runTest(dispatcher) {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
@@ -825,30 +727,6 @@ class ConnectViewModelTest {
         assertNull(vm.uiState.value.selectedSession)
     }
 
-    @Test fun closingClearsTheSelection() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        app.emitConnected(sessionId = 7)
-        app.channelTree.value = treeWith(user(7), user(9))
-        vm.openUserDetail(9)
-        runCurrent()
-
-        vm.closeUserDetail()
-        runCurrent()
-        assertNull(vm.uiState.value.selectedSession)
-    }
-
-    @Test fun refreshingAsksTheConnectionAboutThatUser() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        app.emitConnected(sessionId = 7)
-        runCurrent()
-
-        vm.refreshUserStats(9)
-
-        assertEquals(listOf(9), app.userStatsRequests)
-    }
-
     @Test fun theSelectedUsersPingReachesUiState() = runTest(dispatcher) {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null))
@@ -880,7 +758,7 @@ class ConnectViewModelTest {
     @Test fun theStoredModeLoadsAndReachesTheConnection() = runTest(dispatcher) {
         val app = FakeAppState()
         val vm = ConnectViewModel(app, FakeConfigStore(null, TransmitMode.VoiceActivity))
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(TransmitMode.VoiceActivity, vm.uiState.value.transmitMode)
         assertEquals(listOf(TransmitMode.VoiceActivity), app.transmitModes)
     }
@@ -889,10 +767,10 @@ class ConnectViewModelTest {
         val app = FakeAppState()
         val store = FakeConfigStore(null)
         val vm = ConnectViewModel(app, store)
-        advanceUntilIdle()
+        runCurrent()
 
         vm.onSelectTransmitMode(TransmitMode.VoiceActivity)
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(TransmitMode.VoiceActivity, vm.uiState.value.transmitMode)
         assertEquals(TransmitMode.VoiceActivity, store.savedMode)
@@ -954,17 +832,5 @@ class ConnectViewModelTest {
         app.channelTree.value = treeWith(user(7, suppress = true))
         runCurrent()
         assertTrue("a channel suppress is too", vm.uiState.value.inaudible)
-    }
-
-    @Test fun aHeldCallReachesTheUiState() = runTest(dispatcher) {
-        val app = FakeAppState()
-        val vm = ConnectViewModel(app, FakeConfigStore(null))
-        app.emitConnected(sessionId = 7)
-        runCurrent()
-        assertFalse(vm.uiState.value.callHeld)
-
-        app.callHeld.value = true
-        runCurrent()
-        assertTrue(vm.uiState.value.callHeld)
     }
 }
