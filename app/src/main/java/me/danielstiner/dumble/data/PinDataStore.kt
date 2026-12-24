@@ -6,9 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.first
 import me.danielstiner.dumble.mumble.net.PinStore
-import javax.inject.Inject
 
-class PinDataStore @Inject constructor(
+class PinDataStore(
     private val dataStore: DataStore<Preferences>,
 ) : PinStore {
 

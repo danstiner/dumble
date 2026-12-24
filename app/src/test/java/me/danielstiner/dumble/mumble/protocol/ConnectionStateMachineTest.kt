@@ -620,20 +620,6 @@ class ConnectionStateMachineTest {
     }
 
     @Test
-    fun versionFramePopulatesServerVersion() = runTest {
-        val ch = FakeChannel()
-        val sm = ConnectionStateMachine(ch, "tester", null, backgroundScope).apply { start() }
-
-        sm.onFrame(frame(TcpMessageType.Version, MumbleProtos.Version.newBuilder()
-            .setVersionV2(MumbleVersion.encodeV2(1, 5, 735))
-            .setRelease("Murmur")
-            .setOs("Linux")
-            .build()))
-
-        assertEquals(ServerVersion(1, 5, 735, "Murmur", "Linux"), sm.serverVersion.value)
-    }
-
-    @Test
     fun unknownMessageIdIsIgnored() = runTest {
         val ch = FakeChannel()
         val sm = ConnectionStateMachine(ch, "tester", null, backgroundScope).apply { start() }
@@ -1193,6 +1179,7 @@ class ConnectionStateMachineTest {
         val state = sm.state.value
         assertTrue("expected Failed, was $state", state is ConnectionState.Failed)
         assertEquals(FailReason.VERSION_TOO_OLD, (state as ConnectionState.Failed).reason)
+        assertTrue("the refusal names the version: ${state.detail}", state.detail!!.contains("1.4.287"))
     }
 
     // version_v2 was introduced in 1.5, so a real server old enough to be refused can only announce
@@ -1235,19 +1222,6 @@ class ConnectionStateMachineTest {
 
         // Still handshaking — the version check must not settle a terminal state on a good server.
         assertEquals(ConnectionState.Handshaking, sm.state.value)
-    }
-
-    @Test
-    fun serverVersionIsPublishedEvenWhenTooOld() = runTest {
-        val ch = FakeChannel()
-        val sm = ConnectionStateMachine(ch, "tester", null, backgroundScope).apply { start() }
-
-        sm.onFrame(frame(TcpMessageType.Version, MumbleProtos.Version.newBuilder()
-            .setVersionV2(MumbleVersion.encodeV2(1, 4, 287))
-            .build()))
-
-        // The UI names the offending version in its error, so it must survive the failure.
-        assertEquals("1.4.287", sm.serverVersion.value?.toString())
     }
 
     @Test

@@ -28,7 +28,6 @@ import me.danielstiner.dumble.mumble.net.UdpTransport
 import me.danielstiner.dumble.mumble.net.VoicePath
 import me.danielstiner.dumble.mumble.protocol.ConnectionStateMachine
 import me.danielstiner.dumble.mumble.protocol.DeafenState
-import me.danielstiner.dumble.mumble.protocol.ServerVersion
 import me.danielstiner.dumble.mumble.protocol.UserStats
 import me.danielstiner.dumble.mumble.voice.AudioRoutes
 import me.danielstiner.dumble.mumble.voice.CaptureStats
@@ -109,7 +108,6 @@ class AppStateImpl internal constructor(
 
     private val state = SessionState()
     override val status: StateFlow<SessionStatus> = state.status.asStateFlow()
-    override val serverVersion: StateFlow<ServerVersion?> = state.serverVersion.asStateFlow()
     override val roundTripTime: StateFlow<Duration?> = state.roundTripTime.asStateFlow()
     override val voicePath: StateFlow<VoicePath.State> = state.voicePath.asStateFlow()
     override val lastServerReplyAt: StateFlow<ComparableTimeMark?> = state.lastServerReplyAt.asStateFlow()

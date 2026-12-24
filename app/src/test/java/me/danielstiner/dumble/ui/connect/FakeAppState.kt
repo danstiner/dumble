@@ -10,7 +10,6 @@ import me.danielstiner.dumble.mumble.channeltree.ChannelTree
 import me.danielstiner.dumble.mumble.net.MumbleEndpoint
 import me.danielstiner.dumble.mumble.net.VoicePath
 import me.danielstiner.dumble.mumble.protocol.DeafenState
-import me.danielstiner.dumble.mumble.protocol.ServerVersion
 import me.danielstiner.dumble.mumble.protocol.UserStats
 import me.danielstiner.dumble.mumble.voice.AudioRoutes
 import me.danielstiner.dumble.mumble.voice.CaptureStats
@@ -21,7 +20,6 @@ import me.danielstiner.dumble.session.SessionStatus
 
 class FakeAppState : AppState {
     override val status = MutableStateFlow<SessionStatus>(SessionStatus.Idle)
-    override val serverVersion = MutableStateFlow<ServerVersion?>(null)
     override val roundTripTime = MutableStateFlow<Duration?>(null)
     override val voicePath = MutableStateFlow(VoicePath.State())
     override val lastServerReplyAt = MutableStateFlow<ComparableTimeMark?>(null)

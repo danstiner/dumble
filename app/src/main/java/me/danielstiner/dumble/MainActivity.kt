@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,7 +21,6 @@ import me.danielstiner.dumble.ui.connect.Route
 import me.danielstiner.dumble.ui.settings.SettingsScreen
 import me.danielstiner.dumble.ui.connect.ChatScreen
 import me.danielstiner.dumble.ui.connect.ConnectScreen
-import me.danielstiner.dumble.ui.connect.ConnectUiState
 import me.danielstiner.dumble.ui.connect.ConnectViewModel
 import me.danielstiner.dumble.ui.connect.ConnectedScreen
 import me.danielstiner.dumble.ui.theme.DumbleTheme
@@ -131,18 +129,5 @@ private fun DumbleAppContent(vm: ConnectViewModel = hiltViewModel()) {
                 )
             }
         }
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun ConnectPreview() {
-    DumbleTheme {
-        ConnectScreen(
-            state = ConnectUiState(),
-            onHost = {}, onPort = {}, onUsername = {}, onPassword = {},
-            onConnect = {}, onLocalNetworkAsked = {}, onMicrophonePermissionResult = {},
-            onTrust = {}, onCancelTrust = {}, onSettings = {},
-        )
     }
 }
