@@ -25,8 +25,9 @@ oboe::Result OboePlayout::open() {
         ->setFormat(oboe::AudioFormat::I16)
         ->setSampleRate(kSampleRate)
         ->setChannelCount(kChannels)
-        // The voice-call output route, which is what pairs with capture's VoiceCommunication
-        // preset for the platform echo canceller.
+        // The usage the platform documents for call audio, so the call volume, the volume keys
+        // and the picked route follow it. In call mode it also selects the platform's voice-call
+        // output, measured slower than a fast track: docs/playout.md.
         ->setUsage(oboe::Usage::VoiceCommunication)
         ->setContentType(oboe::ContentType::Speech)
         ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)

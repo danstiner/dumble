@@ -76,7 +76,7 @@ seconds does not return with a cold estimate. The first speaker of a session sta
 | The output stream stays started for the receiver's life | A start takes 6–112 ms (about 150 ms on the emulator), and packets arriving meanwhile become standing delay: about 150 ms over target on a sender that never pauses. | One silent callback per burst while idle, well under 1% of a core. |
 | The realtime fill only ever tries the lock | `std::mutex` has no priority inheritance, so blocking could stall the audio thread behind a preempted reader. | A fill that loses the race plays one burst of silence. Measured: 0.04–0.70 per spurt. |
 | Out-of-order packets are refused, not reordered | A single network path does not reorder. It takes parallel paths skewed by more than the 20 ms between packets, or a route change mid-flow. | A reordered packet is lost. The `outOfOrder` count from the field decides whether a reorder buffer is worth building. |
-| The stream asks for `Usage::VoiceCommunication` | It pairs with capture's preset for the platform echo canceller and call volume. | In call mode that selects the platform's voice path: 81 ms measured, where media usage gets 54 ms. |
+| The stream asks for `Usage::VoiceCommunication` | It is the usage the platform documents for call audio, so the call volume, the volume keys and the picked route follow it on every device. | In call mode it selects the platform's voice-call output, measured on a Pixel 10a about 60 ms slower than the fast track signalling usage gets, and limited to 14 kHz. Signalling and media usage avoid that output, each at a cost: see [what the platform grants](#what-the-platform-grants-by-route). |
 | A stream error only sets a flag; the poll reopens the stream | Oboe reports errors on a detached thread it never joins. With a flag, the adapter and engine have plain lifetimes and there is no reopen thread. | Recovery waits up to one poll interval. |
 | A speaker's slot is released only by the engine: inside a fill, or when the output goes down | Neither the queue nor the decoder can tell a speaker who stopped from one still filling its prebuffer. Only the engine can. | A slot is held up to 100 ms after a speaker stops, or 1 s if it stalled. |
 | Missing frames are concealed one at a time, up to a budget | The spurt keeps its timing instead of being compressed. | A wide hole can leave the queue up to 100 ms deeper than before it. |
@@ -187,19 +187,39 @@ was granted.
 | Pixel 7a, `MODE_IN_COMMUNICATION`, VoiceCommunication | legacy `voip_rx` / Shared | 480 | 960 | 81 ms |
 | Pixel 7a, `MODE_IN_COMMUNICATION`, Media | legacy fast track / Shared | 128 | 256 | 54 ms |
 | Pixel 7a, Bluetooth call-link (SCO) headset, in call | legacy / Shared | — | — | ~170 ms |
+| Pixel 10a, `MODE_IN_COMMUNICATION`, VoiceCommunication | legacy `voip_rx` / Shared | — | — | 66–68 ms |
+| Pixel 10a, `MODE_IN_COMMUNICATION`, VoiceCommunicationSignalling | legacy fast track / Shared | 480 | 960 | 80–88 ms |
 | Emulator (no FastMixer) | legacy / Shared | 960 | 1920 | 110–150 ms |
 
-Probed in one process on the speaker route, changing only `AudioManager.setMode`.
+The 7a rows were probed in one process on the speaker route, changing only
+`AudioManager.setMode`. The 10a rows are from latency checks ([latency.md](latency.md)) on a
+build with the usage changed.
 
-- **Every connection is in `MODE_IN_COMMUNICATION`,** and in that mode the 7a refuses the
-  memory-mapped path for any usage (`openMmapStream` returns ENOSYS), so AAudio falls back to its
-  legacy path. The 8 ms figure is real and reachable only outside a call.
+- **Every connection is in `MODE_IN_COMMUNICATION`,** and in that mode the 7a and the 10a refuse
+  the memory-mapped path for any usage (`openMmapStream` returns ENOSYS), so AAudio falls back to
+  its legacy path. The 8 ms figure is real and reachable only outside a call.
 - **Which legacy path is decided by the usage.** `VoiceCommunication` maps to stream `VOICE_CALL`,
   and the audio policy replaces the requested flags with `VOIP_RX|DIRECT`
-  (`AudioPolicyManager::getOutputForAttrInt`). That is the voice path with the echo canceller: burst
-  480, 81 ms.
-- **Media usage would be 54 ms** but loses the echo canceller's reference signal and the pairing
-  with call volume. Not taken, pending a listening test.
+  (`AudioPolicyManager::getOutputForAttrInt`). That is the platform's voice-call output.
+  `VoiceCommunicationSignalling` maps to stream `DTMF` and on the 10a keeps the fast track it
+  asked for.
+- **The latency column hides what the voice-call output costs.** On the 10a that output reports
+  less than the fast track, yet a latency check's `loop.phone_less_jitter_buffer` reads 227–239
+  ms on it and 172–178 ms on the fast track. The device delays the voice-call output after the
+  position it reports, part of it in call processing: turning Clear Calling off took 20–25 ms
+  off. It also stops at 14 kHz where the fast track carries to 18 kHz.
+- **Echo cancellation does not depend on the voice-call output.** On the 10a's speaker the
+  capture side sent back the same with either usage: nothing or a faint blip with the far end
+  talking alone, and the near end through in double talk.
+- **Signalling usage avoids the voice-call output and keeps the call volume and route,** but it
+  is the usage for call tones. The call volume reaches it through an alias that holds only in
+  call mode (`AudioService.updateStreamVolumeAlias`); outside it the stream takes the ring volume
+  and the ringer's mute. Through Android 15 the platform attenuates it on a Bluetooth call
+  headset. Which output it lands on is each device's audio policy, and one device was measured.
+  Not taken.
+- **Media usage is faster still:** the table's 54 ms on the 7a, and 106 ms in the 10a's
+  `loop.phone_less_jitter_buffer`. It keeps the echo cancellation. Its level follows the media
+  volume, which the volume keys do not move in a call. Not taken.
 - **Below API 37 a memory-mapped stream disconnects on every route change.** A headset plugged in or
   a speakerphone toggle mid-sentence costs a poll interval, the reopen (about 100 ms) and a fresh
   prebuffer. The legacy path reroutes in place.
