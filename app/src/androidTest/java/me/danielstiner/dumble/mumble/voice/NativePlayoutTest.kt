@@ -18,7 +18,7 @@ class NativePlayoutTest {
     private var handle = 0L
 
     @Before fun open() {
-        handle = NativePlayout.create(SAMPLE_RATE)
+        handle = NativePlayout.create()
         assertNotEquals("no engine", 0L, handle)
     }
 
@@ -54,13 +54,6 @@ class NativePlayoutTest {
         s.speakers = NativePlayout.readStats(handle, s.sessions, s.depths, s.targets, s.audible, s.counters)
         assertTrue("readStats refused its arrays", s.speakers >= 0)
         return s
-    }
-
-    @Test
-    fun anEngineRefusesARateLibopusCannot() {
-        // The null handle openNativePlayout turns into "voice unavailable". It is the only failure
-        // create() reports and nothing else proves the 0 travels back as a Kotlin Long.
-        assertEquals(0L, NativePlayout.create(0))
     }
 
     @Test

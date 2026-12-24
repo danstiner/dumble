@@ -45,7 +45,7 @@ std::vector<uint8_t> encode(int tenMsUnits) {
 constexpr BootClock::time_point kArrival{};
 
 std::unique_ptr<PlayoutEngine> newEngine() {
-    auto e = PlayoutEngine::create(dumble::kSampleRate, kFrame);
+    auto e = PlayoutEngine::create(kFrame);
     EXPECT_TRUE(e);
     return e;
 }
@@ -316,12 +316,11 @@ TEST(PlayoutEngine, AcceptsAPayloadFreeTerminator) {
 
 TEST(PlayoutEngine, CreateRefusesAQuantumItsBuffersCannotHold) {
     // Not fussiness: SpeakerDecoder sizes its fifo from bit_ceil(maxQuantumSamples +
-    // kMaxPacketSamples), so the top of int is undefined behaviour rather than a big number, and
-    // maxQuantumSamples crosses the JNI boundary from Kotlin.
-    EXPECT_FALSE(PlayoutEngine::create(dumble::kSampleRate, pl::kMaxPacketSamples + 1));
-    EXPECT_FALSE(PlayoutEngine::create(dumble::kSampleRate, 0));
-    EXPECT_FALSE(PlayoutEngine::create(dumble::kSampleRate, INT_MAX));
-    EXPECT_TRUE(PlayoutEngine::create(dumble::kSampleRate, pl::kMaxPacketSamples));
+    // kMaxPacketSamples), so the top of int is undefined behaviour rather than a big number.
+    EXPECT_FALSE(PlayoutEngine::create(pl::kMaxPacketSamples + 1));
+    EXPECT_FALSE(PlayoutEngine::create(0));
+    EXPECT_FALSE(PlayoutEngine::create(INT_MAX));
+    EXPECT_TRUE(PlayoutEngine::create(pl::kMaxPacketSamples));
 }
 
 TEST(PlayoutEngine, RefusesAnOversizedPacket) {
@@ -564,7 +563,7 @@ TEST(PlayoutEngine, FillsALargerQuantumFromMultiplePacketsInOneFill) {
     // asking for more is legal too; this covers that shape, where the loop pops and decodes twice
     // to fill one quantum — the "no more than one packet ahead" contract's other live path.
     constexpr int kTwoFrames = 960;
-    auto e = PlayoutEngine::create(dumble::kSampleRate, kTwoFrames);
+    auto e = PlayoutEngine::create(kTwoFrames);
     ASSERT_TRUE(e);
     arm(*e, 1);
     std::vector<int16_t> pcm(kTwoFrames);
@@ -650,9 +649,6 @@ TEST(PlayoutEngine, AReclaimedSlotDecodesLikeAFreshOne) {
     // The decoder half of the same contract. libopus predicts across packets, so a slot handed
     // from one sender to the next must start over — otherwise session 8's first quantum carries
     // the tail of session 7's voice. Compared against a fresh engine, which is the definition.
-    //
-    // One payload, offered to both: encode()'s encoder is a static and predicts across calls, so
-    // re-encoding the same PCM for the second engine would compare two different packets.
     const std::vector<uint8_t> p = encode(1);
     const auto armWith = [&p](PlayoutEngine& e, int32_t session) {
         for (int i = 0; i < kColdStartPackets; i++)
@@ -788,7 +784,7 @@ TEST(PlayoutEngine, AColdSpeakerWaitsOutTheColdStartTarget) {
     auto engine = newEngine();
     ASSERT_TRUE(engine);
     std::vector<int16_t> out(kFrame);
-    const auto payload = dumble::testtone::encodeToneAlone(kFrame);
+    const auto payload = dumble::testtone::encodeTone(kFrame);
 
     // 80 ms of cold-start target, in 10 ms packets: the first seven produce nothing.
     for (int i = 0; i < 7; i++) {
@@ -807,7 +803,7 @@ TEST(PlayoutEngine, TheWriteAheadIsAddedToEveryTarget) {
     // longer than the cold-start target for the queue itself to hold that target once they drain.
     engine->setWriteAheadSamples(2 * kFrame);
     std::vector<int16_t> out(kFrame);
-    const auto payload = dumble::testtone::encodeToneAlone(kFrame);
+    const auto payload = dumble::testtone::encodeTone(kFrame);
     for (int i = 0; i < kColdStartPackets + 1; i++) {
         offer(*engine, 1, payload);
         EXPECT_EQ(engine->fillQuantum(out.data(), kFrame), 0)
@@ -821,7 +817,7 @@ TEST(PlayoutEngine, TheWriteAheadIsAddedToEveryTarget) {
 TEST(PlayoutEngine, TheTargetIsReportedPerSpeaker) {
     auto engine = newEngine();
     ASSERT_TRUE(engine);
-    const auto payload = dumble::testtone::encodeToneAlone(kFrame);
+    const auto payload = dumble::testtone::encodeTone(kFrame);
     offer(*engine, 1, payload);
     const pl::PlayoutEngine::Stats stats = engine->stats();
     ASSERT_EQ(stats.speakers, 1);
@@ -873,7 +869,7 @@ TEST(PlayoutEngine, AReclaimedSlotStartsInaudible) {
 TEST(PlayoutEngine, OutputDownAbandonsEveryQueueAndKeepsEveryEstimate) {
     auto e = newEngine();
     std::vector<int16_t> pcm(kFrame);
-    const auto payload = dumble::testtone::encodeToneAlone(kFrame);
+    const auto payload = dumble::testtone::encodeTone(kFrame);
     // A target above the cold constant, so a kept estimate is distinguishable from a fresh one.
     const BootClock::time_point now = earnTarget(*e, 1, payload);
     const int32_t earned = e->stats().targets[0];
@@ -975,7 +971,7 @@ TEST(PlayoutEngine, ARetiredSpeakerKeepsItsEstimate) {
     auto engine = newEngine();
     ASSERT_TRUE(engine);
     std::vector<int16_t> pcm(kFrame);
-    const auto payload = dumble::testtone::encodeToneAlone(kFrame);
+    const auto payload = dumble::testtone::encodeTone(kFrame);
 
     // A target measurably not the cold-start constant, so surviving retirement is observable.
     const BootClock::time_point now = earnTarget(*engine, 1, payload);
@@ -1137,7 +1133,7 @@ class PlayoutEngineQuantum : public ::testing::TestWithParam<int> {
 protected:
     int quantum() const { return GetParam(); }
     std::unique_ptr<PlayoutEngine> engine() {
-        auto e = PlayoutEngine::create(dumble::kSampleRate, kFrame);
+        auto e = PlayoutEngine::create(kFrame);
         EXPECT_TRUE(e);
         return e;
     }

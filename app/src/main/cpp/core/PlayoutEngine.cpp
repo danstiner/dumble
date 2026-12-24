@@ -17,12 +17,12 @@ int64_t monotonicMicros() {
 
 }  // namespace
 
-std::unique_ptr<PlayoutEngine> PlayoutEngine::create(int sampleRate, int maxQuantumSamples) {
+std::unique_ptr<PlayoutEngine> PlayoutEngine::create(int maxQuantumSamples) {
     if (maxQuantumSamples <= 0 || maxQuantumSamples > kMaxPacketSamples) return nullptr;
-    std::unique_ptr<PlayoutEngine> engine(new PlayoutEngine(sampleRate, maxQuantumSamples));
+    std::unique_ptr<PlayoutEngine> engine(new PlayoutEngine(maxQuantumSamples));
     // Every speaker up front, so offer() never allocates and we catch Opus init failure early.
     for (auto& decoder : engine->decoders_) {
-        decoder = SpeakerDecoder::create(sampleRate, maxQuantumSamples);
+        decoder = SpeakerDecoder::create(maxQuantumSamples);
         if (!decoder) return nullptr;
     }
     return engine;
@@ -37,7 +37,7 @@ int PlayoutEngine::offer(int32_t session, const uint8_t* data, int len, uint64_t
     if (len > kMaxPacketBytes) {
         verdict = kOfferPacketTooLarge;
     } else if (len > 0) {
-        samples = AudioDecoder::packetSamples(data, len, sampleRate_);
+        samples = AudioDecoder::packetSamples(data, len, kSampleRate);
         // Zeroed because the negative is libopus's error code, and everything below — observe(),
         // queue.offer() — takes a duration.
         if (samples <= 0) {
@@ -80,7 +80,7 @@ int PlayoutEngine::estimatorFor(int32_t session, BootClock::time_point arrival) 
     int free = -1;
     int oldest = -1;
     for (int i = 0; i < kEstimatorSlots; i++) {
-        if (!estimatorUsed_.test(i)) {
+        if (!estimatorUsed_[i]) {
             if (free < 0) free = i;
         } else if (estimatorSessions_[i] == session) {
             estimatorLastArrival_[i] = arrival;
@@ -103,7 +103,7 @@ int PlayoutEngine::estimatorFor(int32_t session, BootClock::time_point arrival) 
 
 JitterEstimator* PlayoutEngine::estimatorForSlot(int slot) {
     const int i = estimatorIndex_[slot];
-    if (estimatorUsed_.test(i) && estimatorSessions_[i] == sessions_[slot]) return &estimators_[i];
+    if (estimatorUsed_[i] && estimatorSessions_[i] == sessions_[slot]) return &estimators_[i];
     return nullptr;
 }
 
@@ -144,7 +144,7 @@ int PlayoutEngine::fillOnce(int16_t* out, int samples) {
         const auto guard = acquire();
         if (!guard.owns_lock()) return contendedFill(out, samples);
         for (int i = 0; i < kMaxSpeakers; i++) {
-            if (!slots_.test(i)) continue;
+            if (!slots_[i]) continue;
             // Snapshotted with the slot rather than read in the decode phase, which runs with the
             // mutex released. A terminator landing during the decodes therefore costs one concealed
             // frame — one frame of fade at the end of speech.
@@ -190,7 +190,7 @@ int PlayoutEngine::fillOnce(int16_t* out, int samples) {
                 // offer() reading both never finds it in neither.
                 if (len > 0) {
                     decodedAhead_[live[n]] +=
-                        AudioDecoder::packetSamples(packetScratch_, len, sampleRate_);
+                        AudioDecoder::packetSamples(packetScratch_, len, kSampleRate);
                 }
             }
             // One frame per pop keeps the cursor and the fifo in step whatever the callback size;
@@ -310,7 +310,7 @@ PlayoutEngine::Stats PlayoutEngine::stats() {
     int64_t lost = lostSamples_;
     int64_t outOfOrder = outOfOrderPackets_;
     for (int i = 0; i < kMaxSpeakers; i++) {
-        if (!slots_.test(i)) continue;
+        if (!slots_[i]) continue;
         out.sessions[n] = sessions_[i];
         out.depths[n] = queues_[i].depthSamples();
         const JitterEstimator* est = estimatorForSlot(i);
@@ -338,9 +338,8 @@ PlayoutEngine::Stats PlayoutEngine::stats() {
     return out;
 }
 
-PlayoutEngine::PlayoutEngine(int sampleRate, int maxQuantumSamples)
-    : sampleRate_(sampleRate),
-      maxQuantumSamples_(maxQuantumSamples),
+PlayoutEngine::PlayoutEngine(int maxQuantumSamples)
+    : maxQuantumSamples_(maxQuantumSamples),
       accumulator_(maxQuantumSamples),
       speakerOut_(maxQuantumSamples) {}
 
@@ -348,7 +347,7 @@ int PlayoutEngine::slotFor(int32_t session) {
     // One pass to find this session's slot or the first unoccupied slot it can claim.
     int free = -1;
     for (int i = 0; i < kMaxSpeakers; i++) {
-        if (!slots_.test(i)) {
+        if (!slots_[i]) {
             if (free < 0) free = i;
         } else if (sessions_[i] == session) {
             return i;
@@ -377,7 +376,7 @@ void PlayoutEngine::outputDown() {
     // (AudioStreamInternalPlay::callbackLoop; AudioStreamLegacy::forceDisconnect), and Oboe
     // stops the stream before onErrorBeforeClose.
     for (int i = 0; i < kMaxSpeakers; i++) {
-        if (slots_.test(i)) releaseSlot(i);
+        if (slots_[i]) releaseSlot(i);
     }
 }
 
@@ -394,7 +393,7 @@ void PlayoutEngine::releaseSlot(int i) {
     decoders_[i]->reset();
     decodedAhead_[i] = 0;
     audible_[i] = false;
-    slots_.clear(i);
+    slots_.reset(i);
 }
 
 }  // namespace dumble::playout

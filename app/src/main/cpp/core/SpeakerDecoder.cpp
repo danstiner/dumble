@@ -20,13 +20,13 @@ float rootMeanSquare(const int16_t* pcm, int n) {
 
 }  // namespace
 
-std::unique_ptr<SpeakerDecoder> SpeakerDecoder::create(int sampleRate, int maxQuantumSamples) {
+std::unique_ptr<SpeakerDecoder> SpeakerDecoder::create(int maxQuantumSamples) {
     // The fifo is sized from bit_ceil(maxQuantumSamples + kMaxPacketSamples), which is signed
     // overflow near INT_MAX and not representable in uint32_t above 2^31 — both undefined — and
     // merely a multi-gigabyte allocation per speaker below that. kMaxPacketSamples is 120 ms, past
     // any sane frame.
     if (maxQuantumSamples <= 0 || maxQuantumSamples > kMaxPacketSamples) return nullptr;
-    auto decoder = AudioDecoder::create(sampleRate, 1);
+    auto decoder = AudioDecoder::create(kSampleRate, kChannels);
     if (!decoder) return nullptr;
     return std::unique_ptr<SpeakerDecoder>(
         new SpeakerDecoder(std::move(decoder), maxQuantumSamples));

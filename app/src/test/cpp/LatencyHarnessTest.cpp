@@ -152,7 +152,7 @@ struct Call {
 Call simulate(const Scenario& s, const std::vector<int16_t>& microphone, milliseconds length) {
     Call call;
     auto capture = CaptureEngine::create(latencytest::kTransmitBitrate, fixture::weightBlob().data(), fixture::weightBlob().size());
-    auto playout = pl::PlayoutEngine::create(kSampleRate, pl::kMaxPacketSamples);
+    auto playout = pl::PlayoutEngine::create(pl::kMaxPacketSamples);
     EXPECT_TRUE(capture && playout);
     if (!capture || !playout) {
         return call;

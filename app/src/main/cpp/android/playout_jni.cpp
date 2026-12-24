@@ -53,11 +53,11 @@ inline jlong packOffer(int32_t code, int32_t aheadSamples) {
 
 extern "C" {
 
-JNIEXPORT jlong JNICALL FN(create)(JNIEnv*, jobject, jint sampleRate) {
+JNIEXPORT jlong JNICALL FN(create)(JNIEnv*, jobject) {
     // 0 on failure; Kotlin treats it as "voice unavailable" rather than a usable handle. Sized
     // for the largest packet so any burst a device asks for is one fill.
     std::unique_ptr<pl::PlayoutEngine> engine =
-        pl::PlayoutEngine::create(sampleRate, pl::kMaxPacketSamples);
+        pl::PlayoutEngine::create(pl::kMaxPacketSamples);
     if (!engine) return 0;
     auto playout = std::make_unique<dumble::OboePlayout>(*engine);
     // Opened now and started by the poll: an open costs ~100 ms on a Pixel 7a, and packets that

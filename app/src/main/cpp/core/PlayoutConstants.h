@@ -1,6 +1,7 @@
 #pragma once
 #include <chrono>
 #include <cstdint>
+#include "core/CaptureConstants.h"
 
 namespace dumble::playout {
 
@@ -19,10 +20,7 @@ namespace dumble::playout {
 // reach it, and the server could mute us outright anyway.
 constexpr int kMaxSpeakers = 8;
 
-// 48 kHz, the one rate the whole playout path assumes — Mumble is 48 kHz end to end. A constant
-// rather than the engine's runtime sampleRate_ so sample counts stay compile-time: durations are
-// the tuned quantities, and the sample counts derive from them.
-constexpr int kSamplesPerMilli = 48;
+constexpr int kSamplesPerMilli = kSampleRate / 1000;
 
 constexpr int samplesIn(std::chrono::milliseconds duration) {
     return int(duration.count()) * kSamplesPerMilli;
