@@ -25,15 +25,31 @@ internal class ReplayWindow {
     private var bitmap = 0L
 
     /**
-     * Restarts the stream at [peerNonce], whether that is ahead of the old top or behind it
-     * (docs/mumble-protocol.md, Resync).
+     * Starts the stream at [peerNonce], with everything at or below it marked accepted, not
+     * cleared, so nothing older can be replayed.
      *
-     * Everything at or below it is marked accepted, not cleared, so nothing older can be
-     * replayed. The seed itself is never a packet: a sender increments before it seals.
+     * A key exchange's seed is never a packet: a sender increments before it seals.
      */
     fun restartAt(peerNonce: ByteArray) {
         peerNonce.copyInto(top)
         bitmap = -1L
+    }
+
+    /**
+     * Restarts the stream at [peerNonce] if that is ahead of the top (docs/mumble-protocol.md,
+     * Resync). It is the last packet the peer sent before replying: that packet and the ones
+     * before it are dropped if they arrive after the reply.
+     *
+     * The top never moves back: that would reopen the counters above it, so packets already
+     * accepted could be replayed.
+     */
+    fun advanceTo(peerNonce: ByteArray) {
+        // Little-endian, so the last byte that differs decides.
+        for (i in top.indices.reversed()) {
+            val difference = (peerNonce[i].toInt() and 0xFF) - (top[i].toInt() and 0xFF)
+            if (difference > 0) restartAt(peerNonce)
+            if (difference != 0) return
+        }
     }
 
     /**

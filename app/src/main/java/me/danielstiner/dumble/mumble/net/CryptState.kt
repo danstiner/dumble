@@ -58,11 +58,14 @@ class CryptState {
         rejected = 0
     }
 
-    /** The peer has told us where its counter really is, because we drifted too far to rebuild it. */
+    /**
+     * The peer has told us where its counter really is, because we drifted too far to rebuild it.
+     * A counter at or behind the highest we have accepted is ignored.
+     */
     @Synchronized
     fun setDecryptNonce(serverNonce: ByteArray) {
         require(serverNonce.size == NONCE_LEN) { "server nonce must be 16 bytes, got ${serverNonce.size}" }
-        window.restartAt(serverNonce)
+        window.advanceTo(serverNonce)
         resync++
     }
 

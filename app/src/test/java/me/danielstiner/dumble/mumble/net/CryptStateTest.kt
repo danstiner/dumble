@@ -163,19 +163,25 @@ class CryptStateTest {
         assertEquals(CryptStats(good = 1, late = 0, lost = 0, resync = 1, rejected = 1), b.stats())
     }
 
+    /**
+     * A reply travels over TCP, so voice sent after it can arrive first and leave it behind our
+     * top. Lowering the top to it would reopen every counter above it to replay.
+     */
     @Test
-    fun aResyncAtOurOwnTopKeepsAcceptedCountersSpent() {
-        val (a, b) = pair()
+    fun aResyncAtOrBehindOurTopChangesNothing() {
+        // The top carries into the second byte, so its low byte is below the stale reply's.
+        val (a, b) = pair(sendSeed = counter(0xF0))
         val held = send(a, payload(9))
-        val datagrams = (0 until 5).map { send(a, payload(it)) }
+        val stale = a.encryptNonce()
+        val datagrams = (0 until 20).map { send(a, payload(it)) }
         datagrams.forEach { assertNotNull(receive(b, it)) }
-        // Adopted like any reply, with everything at or below it consumed, so nothing replays. The
-        // open slot the held packet occupied is the cost: late packets from before a resync drop.
-        b.setDecryptNonce(a.encryptNonce())
-        datagrams.forEach { assertNull(receive(b, it)) }
-        assertNull("late packets from before the resync are dropped", receive(b, held))
-        assertEquals(CryptStats(good = 5, late = 0, lost = 1, resync = 1, rejected = 6), b.stats())
-        assertArrayEquals(payload(6), receive(b, send(a, payload(6))))
+
+        for (reply in listOf(stale, a.encryptNonce())) {
+            b.setDecryptNonce(reply)
+            datagrams.forEach { assertNull("an accepted packet stays refused", receive(b, it)) }
+        }
+        assertArrayEquals("a late packet is still accepted", payload(9), receive(b, held))
+        assertEquals(CryptStats(good = 21, late = 1, lost = 0, resync = 2, rejected = 40), b.stats())
     }
 
     @Test
@@ -397,29 +403,6 @@ class CryptStateTest {
         assertArrayEquals(counter(2000), a.encryptNonce())
     }
 
-    /**
-     * A reply naming a counter we have already passed is adopted like any other: a request only
-     * fires from a top that stopped moving, so an honest reply is never actually behind us, and a
-     * top pushed ahead by a forged tag is healed by exactly this adoption.
-     */
-    @Test
-    fun aStaleResyncIsAdoptedAndConsumesWhatItNames() {
-        val (a, b) = pair(sendSeed = counter(0x11), peerSeed = counter(0x22))
-        val early = (0 until 10).map { send(a, payload(it)) }
-        early.forEach { assertNotNull(receive(b, it)) }
-        val staleNonce = a.encryptNonce() // what a reply built at this moment would carry
-        val inFlight = (0 until 20).map { send(a, payload(100 + it)) }
-        inFlight.forEach { assertNotNull(receive(b, it)) }
-
-        b.setDecryptNonce(staleNonce)
-        assertEquals(1, b.stats().resync)
-        // At or below the adopted counter: consumed, not cleared.
-        early.forEach { assertNull("a counter at or below the restart must stay spent", receive(b, it)) }
-        // Above it: reopened, so a capture of the in-flight stretch decrypts again -- the accepted
-        // trade, in practice reached only through the forged top the adoption exists to heal.
-        assertArrayEquals(payload(100), receive(b, inFlight[0]))
-    }
-
     /** A resync that genuinely moves the peer forward is adopted, and closes what it skips. */
     @Test
     fun aForwardResyncIsAdoptedAndClosesWhatItSkips() {
@@ -498,22 +481,5 @@ class CryptStateTest {
         datagram[3] = forgedTag[2]
         forgedCipher.copyInto(datagram, 4)
         assertNull("a tag-valid forgery must still be refused", receive(b, datagram))
-    }
-
-    /**
-     * A poisoned top must not wedge the direction. On the wire a top only gets ahead of the peer
-     * through a forged tag winning a 2^24 collision; the next truthful reply has to pull us back,
-     * which unconditional adoption guarantees.
-     */
-    @Test
-    fun aPoisonedTopIsHealedByTheNextResync() {
-        val (a, b) = pair()
-        repeat(3) { assertNotNull(receive(b, send(a, payload(it)))) }
-
-        b.setDecryptNonce(counter(0, high = 1L)) // 2^64, far past the peer
-        repeat(3) { assertNull("nothing decodes against a poisoned top", receive(b, send(a, payload(it)))) }
-
-        b.setDecryptNonce(a.encryptNonce()) // the peer tells us where it really is
-        assertArrayEquals("the stream must come back", payload(9), receive(b, send(a, payload(9))))
     }
 }
