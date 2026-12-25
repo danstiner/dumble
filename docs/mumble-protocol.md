@@ -253,24 +253,29 @@ bookkeeping; no byte on the wire depends on it.
 `CryptSetup` is also the recovery channel.
 
 - A client that decrypts nothing for 5 s sends an empty `CryptSetup`. The server replies with its
-  current encrypt IV as `server_nonce`, which re-seeds the client's decrypt state.
+  current encrypt IV as `server_nonce`, which moves the client's decrypt state forward.
 - The server recovers the same way: an empty `CryptSetup` from it is answered with our encrypt IV
   as `client_nonce`.
 - Each end sends at most one request per 5 s.
 - A malformed `CryptSetup` is logged and dropped, as upstream does, and does not end the session.
 - Voice lost in the gap stays lost.
 
-This client adopts the server's reply unconditionally, as upstream does. A request fires only after
-5 s without a good decrypt, so the highest counter has stopped moving and an honest reply lands at
-or ahead of it. Two edge cases:
+This client moves its highest counter up to the server's reply and never down. Upstream adopts the
+reply unconditionally. Lowering the highest counter reopens every counter above the reply, so voice
+already accepted could be replayed.
 
-- A junk datagram can trigger a request just as a quiet stream resumes. Adopting the reply then
-  reopens at most one window of just-resumed audio to replay, the same trade upstream makes.
-- A forged tag that wins a 2^24 collision can move the highest counter up to 192 ahead of the
-  server. Adoption is what repairs that; refusing to move backwards would let one bad value
-  reject every honest correction.
+A reply is behind the highest counter only when voice sent after it arrives first. It travels over
+TCP, which can lag UDP, and which someone on the path can hold back while recording the voice.
+Ignoring it loses nothing: the stream is already past it.
 
-The restart marks the adopted counter consumed instead of clearing the window, so packets below it
+The cost is a highest counter that is wrongly ahead of the server, which a reply no longer repairs:
+
+- A forged tag that wins a 2^24 collision can move it up to 192 ahead. The stream repairs itself
+  once the server has sent 128 more packets and its counter is back inside the window.
+- A reply carrying a counter the server never reached would stall the direction until the next
+  key exchange. Upstream's server only ever sends its live counter.
+
+Moving up marks the reply's counter consumed instead of clearing the window, so packets below it
 still cannot be replayed. Upstream's table does not guarantee that.
 
 ### OCB2 is broken
